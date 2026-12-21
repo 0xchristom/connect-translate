@@ -8,3 +8,8 @@ dist/
 .nitro/
 .wrangler/
 .output/
+
+.grok/
+.cache/
+.node_modules.lock
+.tanstack/

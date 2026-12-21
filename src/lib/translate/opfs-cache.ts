@@ -43,9 +43,8 @@ export const opfsCache = {
           "content-type": "application/octet-stream",
         },
       });
-    } catch (err) {
+    } catch {
       // Miss — plik nie istnieje lub nie ma znacznika .done.
-      // console.debug("[opfs] miss", key, err);
       return undefined;
     }
   },

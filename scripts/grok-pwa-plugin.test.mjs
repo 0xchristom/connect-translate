@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   appNameFromHost,
-  createHeadInjector,
+  createHeadInjector as createInjector,
   grokXCreatorHeadTags,
-  injectGrokPwaHead,
+  injectGrokPwaHead as injectHead,
   isDocumentPath,
   isInstallQuery,
   publicAppHost,
@@ -20,6 +20,17 @@ import {
 import { renderInstallPage } from "./grok-pwa-plugin.mjs";
 
 const TEMPLATE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// Fallback tests need a project without the live site's title or custom OG image.
+const fixture = mkdtempSync(join(tmpdir(), "pwa-empty-"));
+const injectGrokPwaHead = (html, ctx) => injectHead(html, { cwd: fixture, ...ctx });
+const createHeadInjector = (ctx) => createInjector({ cwd: fixture, ...ctx });
+
+test("the project uses its own title and social image", () => {
+  const { site } = snapshotOgIdentity(TEMPLATE_ROOT);
+  assert.equal(site.title, "Powiedz to");
+  assert.equal(site.image, "/og.jpg");
+});
 
 test("injects before </head>", () => {
   const out = injectGrokPwaHead("<html><head><title>x</title></head><body></body></html>");

@@ -3,7 +3,8 @@ import { audioMap } from "@/data/audio-map";
 type Listener = (text: string | null) => void;
 
 let audio: HTMLAudioElement | null = null;
-let held: SpeechSynthesisUtterance | null = null;
+// Keep a strong reference during playback for mobile speech engines.
+let _held: SpeechSynthesisUtterance | null = null;
 let current: string | null = null;
 const listeners = new Set<Listener>();
 const errors = new Set<(message: string | null) => void>();
@@ -21,7 +22,7 @@ function engineSpeak(text: string) {
   const synth = window.speechSynthesis;
   if (!synth) return false;
   const utter = new SpeechSynthesisUtterance(text);
-  held = utter;
+  _held = utter;
   utter.lang = "th-TH";
   utter.rate = 0.86;
   const voice =

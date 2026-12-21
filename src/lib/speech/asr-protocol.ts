@@ -33,11 +33,11 @@ export type ModelOption = {
 export const MODELS: ModelOption[] = [
   {
     // ONNX z biodatlab/distill-whisper-th-small (Thonburian Whisper).
-    // Na Snapdragon 8 używa WebGPU + mixed dtype (encoder fp32, decoder q4) dla stabilności.
+    // FP16: encoder i scalony dekoder. Worker wybiera WebGPU lub WASM.
     id: "supersuphot/distill-whisper-th-small-timestamped",
     revision: "4ba4a76135523d4506e5fce9ba5bb796799f19b3",
     label: "Tajski (WebGPU)",
-    size: "~250 MB",
+    size: "~333 MB",
     hint: "Najlepszy na tajski. Na Snapdragon 8 działa na GPU. Jeśli niestabilny — użyj „Tajski (stabilny)”.",
     thaiOnly: true,
   },
@@ -47,8 +47,8 @@ export const MODELS: ModelOption[] = [
     id: "onnx-community/whisper-small",
     revision: "main",
     label: "Tajski (stabilny)",
-    size: "~150 MB",
-    hint: "Standardowy Whisper Small. Mniej dokładny na tajskim, ale stabilny na każdym telefonie.",
+    size: "~249 MB",
+    hint: "Standardowy Whisper Small na procesorze (WASM). Nie wymaga WebGPU.",
     thaiOnly: true,
   },
   {

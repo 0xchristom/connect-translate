@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Loader2, Mic, MicOff, Pause, Play, Volume2, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, Mic, Pause, Play, Volume2, X } from "lucide-react";
 import { categories, polish, renderPhrase, type Speaker } from "@/data/phrases";
 import { sayLine } from "@/data/words";
 import { playThai } from "@/lib/play-thai";
