@@ -35,6 +35,23 @@ NLLB is a dedicated sequence-to-sequence translation model. It translates direct
 
 Speech recognition uses Whisper Base by default, with Tiny available as a smaller option. Base weights are about 80 MB and Tiny about 44 MB. Both run locally through single-thread WASM. Recognition quality, especially Thai, varies; verify important text before using it. Recording stops after a short clip, and speech workers are released between jobs. Local browser voices provide TTS where available; missing local voices are reported rather than silently using a network voice.
 
+#### Why Whisper Base is the default
+
+We ran both models on the same ten Thai travel phrases in desktop Chrome. **Base cut the character error rate by 67% relative to Tiny** and matched five transcripts exactly. Tiny took about half as long per clip and remains available for users who prefer a smaller download.
+
+| Model | Download | Exact matches | Character error rate ↓ | Median transcription time |
+| --- | ---: | ---: | ---: | ---: |
+| **Whisper Base** | ~80 MB | **5/10 (50%)** | **13.33%** (16/120) | 3.45 s |
+| Whisper Tiny | ~44 MB | 2/10 (20%) | 40.83% (49/120) | 1.62 s |
+
+We decoded the bundled recordings at 16 kHz and passed them directly to one single-threaded WASM worker per model with the language set to Thai. Timings exclude model loading. We normalized the transcripts to Unicode NFC and removed whitespace and the punctuation marks `.,!?`. Character error rate (CER) counts insertions, deletions and substitutions across all clips, divided by the 120 reference characters.
+
+Even Base misheard the price question `เท่าไหร่ครับ`. For common questions, use the recorded phrase when available. For live speech, review the editable transcript before translating. This small sample covers clean Thai recordings only. It cannot predict Polish recognition, noisy microphone input or Snapdragon performance.
+
+[Inspect the reference phrases, transcripts and timings](docs/whisper-thai-results.json) · [Review the test procedure](scripts/speech-smoke.py)
+
+To repeat the comparison, start the [development server](#development) on port 8080. With Google Chrome and the Python Playwright package installed, run `python scripts/speech-smoke.py --download` from the repository root in a second terminal. The test downloads both models into a temporary browser profile and prints the results as JSON.
+
 ### Privacy and limits
 
 **Local translation is the default on every app launch.** Without a downloaded model it fails closed: text is not sent to Google. Typing does not trigger translation. Choose Online explicitly to send submitted text to Google. Auto uses the downloaded local model; if none is available, a confirmation appears before that submitted text can go to Google. Audio recognition runs locally. Model files must still be downloaded over the network.
