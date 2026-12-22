@@ -1,0 +1,215 @@
+{
+  "environment": {
+    "browser": "159.0.8154.113",
+    "platform": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "crossOriginIsolated": true,
+    "logicalProcessors": 12,
+    "os": "Windows 10",
+    "cpu": "Intel Core i7-8700K (6 cores, 12 logical processors)",
+    "ram_gib": 32,
+    "gpu": "NVIDIA RTX 4070 Ti (not used by WASM)",
+    "transformers_js": "4.3.1",
+    "onnxruntime_web": "1.31.0-dev.20260914-8d85527a0"
+  },
+  "method": {
+    "revisions": {
+      "phagehunter/whisper-th-small-onnx": "12acd0b6c50021194c71487cd5f62c1497800dfd",
+      "onnx-community/whisper-base": "1846881b6b3a3024392c1eea3ad983695bc23925"
+    },
+    "dtype": "q8",
+    "language": "thai",
+    "latency": "Worker performance.now around pipeline inference only, excluding load, decode and transport",
+    "load": "Fresh temporary Chrome profile: cold download plus initialization",
+    "warm": "Two consecutive passes in the same loaded worker; first pass includes first inference",
+    "normalization": "NFC; remove whitespace and .,!?"
+  },
+  "phagehunter/whisper-th-small-onnx": {
+    "exact": 9,
+    "samples": 10,
+    "CER": 0.008333333333333333,
+    "results": [
+      {
+        "expected": "สวัสดีครับ",
+        "actual": "สวัสดีครับ",
+        "errors": 0,
+        "characters": 10,
+        "ms": 5946
+      },
+      {
+        "expected": "ขอบคุณครับ",
+        "actual": "ขอบคุณครับ",
+        "errors": 0,
+        "characters": 10,
+        "ms": 4761
+      },
+      {
+        "expected": "ขอโทษครับ",
+        "actual": "ขอโทษครับ",
+        "errors": 0,
+        "characters": 9,
+        "ms": 5003
+      },
+      {
+        "expected": "เท่าไหร่ครับ",
+        "actual": "เท่าไหร่ครับ",
+        "errors": 0,
+        "characters": 12,
+        "ms": 4877
+      },
+      {
+        "expected": "ไม่เผ็ดครับ",
+        "actual": "ไม่เผ็ดครับ",
+        "errors": 0,
+        "characters": 11,
+        "ms": 4722
+      },
+      {
+        "expected": "จองไว้แล้วครับ",
+        "actual": "จอม ไว้ แล้ว ครับ",
+        "errors": 1,
+        "characters": 14,
+        "ms": 4870
+      },
+      {
+        "expected": "ไปสนามบินครับ",
+        "actual": "ไป สนามบิน ครับ",
+        "errors": 0,
+        "characters": 13,
+        "ms": 4836
+      },
+      {
+        "expected": "กินที่นี่ครับ",
+        "actual": "กินที่นี่ครับ",
+        "errors": 0,
+        "characters": 13,
+        "ms": 4765
+      },
+      {
+        "expected": "กลับบ้านครับ",
+        "actual": "กลับบ้านครับ",
+        "errors": 0,
+        "characters": 12,
+        "ms": 4803
+      },
+      {
+        "expected": "ขอกุญแจหน่อยครับ",
+        "actual": "ขอกุญแจหน่อยครับ",
+        "errors": 0,
+        "characters": 16,
+        "ms": 4783
+      }
+    ],
+    "median_ms": 4819.5,
+    "warm_median_ms": 4872.5,
+    "warm_results": [
+      {
+        "type": "result",
+        "id": 11,
+        "text": "สวัสดีครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4639
+      },
+      {
+        "type": "result",
+        "id": 12,
+        "text": "ขอบคุณครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4695
+      },
+      {
+        "type": "result",
+        "id": 13,
+        "text": "ขอโทษครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4683
+      },
+      {
+        "type": "result",
+        "id": 14,
+        "text": "เท่าไหร่ครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4878
+      },
+      {
+        "type": "result",
+        "id": 15,
+        "text": "ไม่เผ็ดครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4775
+      },
+      {
+        "type": "result",
+        "id": 16,
+        "text": "จอม ไว้ แล้ว ครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 5074
+      },
+      {
+        "type": "result",
+        "id": 17,
+        "text": "ไป สนามบิน ครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 5158
+      },
+      {
+        "type": "result",
+        "id": 18,
+        "text": "กินที่นี่ครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4929
+      },
+      {
+        "type": "result",
+        "id": 19,
+        "text": "กลับบ้านครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 4867
+      },
+      {
+        "type": "result",
+        "id": 20,
+        "text": "ขอกุญแจหน่อยครับ",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 5412
+      }
+    ],
+    "cold_load_ms": 7279.289999999106,
+    "ready": {
+      "type": "ready",
+      "backend": "wasm",
+      "threads": 2,
+      "persistenceError": null
+    }
+  },
+  "polish_smoke": {
+    "results": [
+      {
+        "type": "result",
+        "id": 1,
+        "text": "Dzień dobry, poproszę wodę.",
+        "backend": "wasm",
+        "threads": 2,
+        "ms": 1955
+      }
+    ],
+    "loadMs": 4380.969999998808,
+    "ready": {
+      "type": "ready",
+      "backend": "wasm",
+      "threads": 2,
+      "persistenceError": null
+    },
+    "reference": "Dzień dobry, poproszę wodę.",
+    "source": "Local Windows Microsoft Paulina Desktop synthetic speech; functional smoke, not accuracy benchmark"
+  }
+}

@@ -7,7 +7,13 @@
 import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
 import { opfsCache, persistenceError, resetPersistenceError } from "../translate/opfs-cache";
-import { MODELS, type AsrRequest, type AsrResponse } from "./asr-protocol";
+import {
+  MODELS,
+  asrThreadCount,
+  modelMatchesLanguage,
+  type AsrRequest,
+  type AsrResponse,
+} from "./asr-protocol";
 
 type Transcriber = (
   audio: Float32Array,
@@ -17,14 +23,24 @@ type Transcriber = (
 let transcriber: Transcriber | null = null;
 let loading: Promise<Transcriber> | null = null;
 let loadedModel = "";
+let queue: Promise<void> = Promise.resolve();
+const threads = asrThreadCount(
+  self.crossOriginIsolated,
+  typeof SharedArrayBuffer !== "undefined",
+  navigator.hardwareConcurrency,
+);
 
 function post(message: AsrResponse) {
   self.postMessage(message);
 }
 
-async function load(model: string) {
+async function load(model: string, allowDownload = false) {
   if (transcriber && loadedModel === model) return transcriber;
   if (loading && loadedModel === model) return loading;
+  if (transcriber) {
+    await (transcriber as Transcriber & { dispose?: () => Promise<void> }).dispose?.();
+    transcriber = null;
+  }
   loadedModel = model;
   loading = (async () => {
     resetPersistenceError();
@@ -36,7 +52,20 @@ async function load(model: string) {
     env.customCache = opfsCache;
     // Hugging Face odpowiada 404 bez CORS na każde zapytanie z Refererem *.workers.dev,
     // więc na wdrożonej aplikacji żaden model się nie pobierał. Bez Referera przechodzi.
-    env.fetch = (input, init) => fetch(input, { ...init, referrerPolicy: "no-referrer" });
+    env.fetch = (input, init) => {
+      if (!allowDownload)
+        throw new Error("Pliki modelu usunięto z pamięci. Pobierz model ponownie.");
+      // Enforce the pin for auxiliary config/tokenizer requests as well as weights.
+      const revision = MODELS.find((item) => item.id === model)!.revision;
+      const url = new URL(String(input));
+      if (url.hostname === "huggingface.co" && url.pathname.startsWith(`/${model}/resolve/`)) {
+        url.pathname = url.pathname.replace(
+          `/${model}/resolve/main/`,
+          `/${model}/resolve/${revision}/`,
+        );
+      }
+      return fetch(url.href, { ...init, referrerPolicy: "no-referrer" });
+    };
     // Środowisko ONNX z własnego serwera, nie z CDN: ta sama wersja co biblioteka, działa
     // offline i nic nie wychodzi do obcych domen.
     if (env.backends.onnx.wasm) env.backends.onnx.wasm.wasmPaths = { mjs: ortMjs, wasm: ortWasm };
@@ -68,12 +97,12 @@ async function load(model: string) {
         }
       };
 
-      // Oba modele używają kwantyzacji q8 i jednego wątku WASM.
+      // Q8 WASM SIMD; dwa wątki tylko przy izolacji i co najmniej ośmiu rdzeniach.
       const device = "wasm";
       const dtype = "q8";
-      if (env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = 1;
+      if (env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = threads;
       const asr = await pipeline("automatic-speech-recognition", model, {
-        revision: MODELS.find((item) => item.id === model)?.revision ?? "main",
+        revision: MODELS.find((item) => item.id === model)!.revision,
         device,
         dtype,
         progress_callback: (info: {
@@ -100,13 +129,6 @@ async function load(model: string) {
       });
       if (!initPosted) post({ type: "stage", stage: "init" });
       transcriber = asr as unknown as Transcriber;
-      // Rozgrzewka: pierwsze wywołanie inicjuje WASM i alokuje pamięć.
-      // Jeden token wystarczy — na ciszy Whisper bez limitu zapętla się.
-      await transcriber(new Float32Array(16000), {
-        language: "thai",
-        task: "transcribe",
-        max_new_tokens: 1,
-      });
       return transcriber;
     } finally {
       clearInterval(heartbeat);
@@ -122,19 +144,25 @@ async function load(model: string) {
   }
 }
 
-self.onmessage = async (event: MessageEvent<AsrRequest>) => {
-  const message = event.data;
+async function handle(message: AsrRequest) {
   try {
     if (!MODELS.some((model) => model.id === message.model))
       throw new Error("Nieznany model mowy.");
+    if (message.type === "transcribe" && !modelMatchesLanguage(message.model, message.language))
+      throw new Error("Model nie odpowiada językowi nagrania.");
     if (message.type === "transcribe" && (message.audio.length > 128000 || !message.audio.length))
       throw new Error("Limit nagrania: 8 sekund.");
     if (message.type === "load") {
-      await load(message.model);
-      post({ type: "ready", persistenceError: persistenceError ?? undefined });
+      await load(message.model, message.allowDownload);
+      post({
+        type: "ready",
+        backend: "wasm",
+        threads,
+        persistenceError: persistenceError ?? undefined,
+      });
       return;
     }
-    const asr = await load(message.model);
+    const asr = await load(message.model, message.allowDownload);
     const started = performance.now();
     const output = await asr(message.audio, {
       language: message.language,
@@ -145,7 +173,14 @@ self.onmessage = async (event: MessageEvent<AsrRequest>) => {
     const text = (
       Array.isArray(output) ? output.map((item) => item.text).join(" ") : output.text
     ).trim();
-    post({ type: "result", id: message.id, text, ms: Math.round(performance.now() - started) });
+    post({
+      type: "result",
+      id: message.id,
+      text,
+      backend: "wasm",
+      threads,
+      ms: Math.round(performance.now() - started),
+    });
   } catch (error) {
     post({
       type: "error",
@@ -153,4 +188,9 @@ self.onmessage = async (event: MessageEvent<AsrRequest>) => {
       message: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+// Serial requests keep a single heavy model alive and prevent overlapping inference.
+self.onmessage = (event: MessageEvent<AsrRequest>) => {
+  queue = queue.then(() => handle(event.data));
 };

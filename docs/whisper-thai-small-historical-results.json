@@ -1,0 +1,79 @@
+{
+  "thai-small": {
+    "exact": 9,
+    "samples": 10,
+    "CER": 0.008333333333333333,
+    "results": [
+      {
+        "expected": "สวัสดีครับ",
+        "actual": "สวัสดีครับ",
+        "errors": 0,
+        "characters": 10,
+        "ms": 9692
+      },
+      {
+        "expected": "ขอบคุณครับ",
+        "actual": "ขอบคุณครับ",
+        "errors": 0,
+        "characters": 10,
+        "ms": 9158
+      },
+      {
+        "expected": "ขอโทษครับ",
+        "actual": "ขอโทษครับ",
+        "errors": 0,
+        "characters": 9,
+        "ms": 9140
+      },
+      {
+        "expected": "เท่าไหร่ครับ",
+        "actual": "เท่าไหร่ครับ",
+        "errors": 0,
+        "characters": 12,
+        "ms": 9234
+      },
+      {
+        "expected": "ไม่เผ็ดครับ",
+        "actual": "ไม่เผ็ดครับ",
+        "errors": 0,
+        "characters": 11,
+        "ms": 9110
+      },
+      {
+        "expected": "จองไว้แล้วครับ",
+        "actual": "จอม ไว้ แล้ว ครับ",
+        "errors": 1,
+        "characters": 14,
+        "ms": 9411
+      },
+      {
+        "expected": "ไปสนามบินครับ",
+        "actual": "ไป สนามบิน ครับ",
+        "errors": 0,
+        "characters": 13,
+        "ms": 9356
+      },
+      {
+        "expected": "กินที่นี่ครับ",
+        "actual": "กินที่นี่ครับ",
+        "errors": 0,
+        "characters": 13,
+        "ms": 9345
+      },
+      {
+        "expected": "กลับบ้านครับ",
+        "actual": "กลับบ้านครับ",
+        "errors": 0,
+        "characters": 12,
+        "ms": 9174
+      },
+      {
+        "expected": "ขอกุญแจหน่อยครับ",
+        "actual": "ขอกุญแจหน่อยครับ",
+        "errors": 0,
+        "characters": 16,
+        "ms": 9291
+      }
+    ]
+  }
+}

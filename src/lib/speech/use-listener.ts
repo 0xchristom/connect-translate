@@ -4,7 +4,7 @@ import { cues, hallucinations } from "@/data/cues";
 import { removeModel } from "../translate/opfs-cache";
 import { onPlaying } from "@/lib/play-thai";
 import type { AsrRequest, AsrResponse, AsrStage } from "./asr-protocol";
-import { MODELS } from "./asr-protocol";
+import { MODELS, modelForLanguage } from "./asr-protocol";
 import { createMatcher, hasThai, type Suggestion } from "./intent";
 import { startMic, type MicHandle } from "./mic";
 
@@ -20,7 +20,7 @@ export type Heard = {
   suggestion: Suggestion | null;
 };
 
-const MODEL_KEY = "powiedz-asr-model";
+const readyKey = (id: string) => `powiedz-asr-ready:${id}`;
 const READY_KEY = "powiedz-asr-ready";
 const MODE_KEY = "powiedz-asr-mode";
 // Języka nie zgadujemy: na krótkich wypowiedziach wykrywanie Whispera myli tajski z angielskim.
@@ -91,6 +91,7 @@ export function useListener() {
   const [paused, setPaused] = useState(false);
 
   const worker = useRef<Worker | null>(null);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mic = useRef<MicHandle | null>(null);
   const wake = useRef<WakeLock | null>(null);
   const queued = useRef<Float32Array | null>(null);
@@ -102,6 +103,9 @@ export function useListener() {
   const stageRef = useRef<AsrStage>("download");
   const stageSince = useRef(0);
   const lastMessage = useRef(0);
+  const downloadStarted = useRef(0);
+  const lastDownloadAdvance = useRef(0);
+  const downloadedBytes = useRef(0);
   const firstSample = useRef<{ at: number; loaded: number } | null>(null);
   const modeRef = useRef(mode);
   const modelRef = useRef(model);
@@ -109,11 +113,23 @@ export function useListener() {
   modelRef.current = model;
 
   useEffect(() => {
-    const savedModel = read(MODEL_KEY);
-    if (savedModel && MODELS.some((item) => item.id === savedModel)) setModelState(savedModel);
     const savedMode = read(MODE_KEY);
-    if (savedMode === "th" || savedMode === "pl") setModeState(savedMode);
-    setDownloaded(read(READY_KEY) === (savedModel ?? MODELS[0].id));
+    const language = savedMode === "pl" ? "pl" : "th";
+    const selected = modelForLanguage(language).id;
+    setModeState(language);
+    setModelState(selected);
+    const legacy = read(READY_KEY);
+    if (legacy && MODELS.some((item) => item.id === legacy)) write(readyKey(legacy), "1");
+    write(READY_KEY, "");
+    setDownloaded(read(readyKey(selected)) === "1");
+    // Delete only the retired model namespace; mark success so failures can retry.
+    if (read("powiedz-asr-tiny-removed") !== "1") {
+      void removeModel("onnx-community/whisper-tiny")
+        .then(() => {
+          write("powiedz-asr-tiny-removed", "1");
+        })
+        .catch(() => undefined);
+    }
   }, []);
 
   const send = useCallback((message: AsrRequest) => {
@@ -127,6 +143,8 @@ export function useListener() {
     const audio = queued.current;
     if (!audio || inFlight.current || !modelReady.current) return;
     queued.current = null;
+    stageSince.current = Date.now();
+    lastMessage.current = Date.now();
     inFlight.current = true;
     setBusy(true);
     send({
@@ -153,6 +171,10 @@ export function useListener() {
         setElapsed(0);
       } else if (message.type === "progress") {
         const now = Date.now();
+        if (message.loaded > downloadedBytes.current) {
+          downloadedBytes.current = message.loaded;
+          lastDownloadAdvance.current = now;
+        }
         const first = firstSample.current;
         if (!first) firstSample.current = { at: now, loaded: message.loaded };
         const seconds = first ? (now - first.at) / 1000 : 0;
@@ -164,7 +186,17 @@ export function useListener() {
       } else if (message.type === "ready") {
         loadingFor.current = null;
         modelReady.current = true;
-        write(READY_KEY, message.persistenceError ? "" : modelRef.current);
+        write(readyKey(modelRef.current), message.persistenceError ? "" : "1");
+        if (!queued.current && !mic.current) {
+          setStatus("setup");
+          idleTimer.current = setTimeout(() => {
+            created.terminate();
+            if (worker.current === created) {
+              worker.current = null;
+              modelReady.current = false;
+            }
+          }, 30000);
+        }
         setDownloaded(!message.persistenceError);
         if (message.persistenceError) setError(message.persistenceError);
         setProgress(null);
@@ -188,12 +220,17 @@ export function useListener() {
             );
           }
         }
-        worker.current?.terminate();
-        worker.current = null;
-        modelReady.current = false;
+        idleTimer.current = setTimeout(() => {
+          created.terminate();
+          if (worker.current === created) {
+            worker.current = null;
+            modelReady.current = false;
+          }
+        }, 30000);
         setStatus("paused");
         setPaused(true);
       } else if (message.type === "error") {
+        queued.current = null;
         inFlight.current = false;
         setBusy(false);
         const base =
@@ -202,17 +239,22 @@ export function useListener() {
             : "Nie udało się rozpoznać ostatniej wypowiedzi.";
         setError(base);
         if (message.id === undefined) {
+          // A cached-ready marker is only a hint; eviction must allow a fresh consented download.
+          write(readyKey(modelRef.current), "");
+          setDownloaded(false);
           loadingFor.current = null;
           setStatus("error");
         }
         worker.current?.terminate();
         worker.current = null;
         modelReady.current = false;
-        setStatus("paused");
+        setStatus(message.id === undefined ? "error" : "paused");
         setPaused(true);
       }
     };
     const fail = () => {
+      if (worker.current !== created) return;
+      queued.current = null;
       created.terminate();
       worker.current = null;
       modelReady.current = false;
@@ -229,8 +271,11 @@ export function useListener() {
   }, [pump]);
 
   const killWorker = useCallback(() => {
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = null;
     worker.current?.terminate();
     worker.current = null;
+    queued.current = null;
     loadingFor.current = null;
     modelReady.current = false;
     inFlight.current = false;
@@ -239,11 +284,14 @@ export function useListener() {
 
   /** Zeruje wskaźniki postępu i każe workerowi załadować model. */
   const beginLoad = useCallback(
-    (id: string) => {
+    (id: string, allowDownload = read(readyKey(id)) !== "1") => {
       ensureWorker();
       loadingFor.current = id;
       modelReady.current = false;
       firstSample.current = null;
+      downloadStarted.current = Date.now();
+      lastDownloadAdvance.current = Date.now();
+      downloadedBytes.current = 0;
       stageRef.current = "download";
       stageSince.current = Date.now();
       lastMessage.current = Date.now();
@@ -252,7 +300,7 @@ export function useListener() {
       setStalled(false);
       setProgress(null);
       setStatus("loading");
-      send({ type: "load", model: id });
+      send({ type: "load", model: id, allowDownload });
     },
     [ensureWorker, send],
   );
@@ -283,8 +331,10 @@ export function useListener() {
   // Each gesture records one utterance. Loading happens only after microphone consent.
   const start = useCallback(async () => {
     if (starting.current || inFlight.current || loadingFor.current || mic.current) return;
-    cancel();
-    window.dispatchEvent(new Event("powiedz-release-models"));
+
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = null;
+    window.dispatchEvent(new CustomEvent("powiedz-release-models", { detail: "asr" }));
     const token = ++generation.current;
     starting.current = true;
     setError(null);
@@ -304,7 +354,8 @@ export function useListener() {
           if (recordingTimer.current) clearTimeout(recordingTimer.current);
           queued.current = audio;
           setStatus("loading");
-          beginLoad(modelRef.current);
+          if (modelReady.current) pump();
+          else beginLoad(modelRef.current);
         },
       });
       if (token !== generation.current) {
@@ -318,6 +369,7 @@ export function useListener() {
         handle.finish();
         stopMic();
         if (!queued.current && !inFlight.current) {
+          killWorker();
           setStatus("paused");
           setPaused(true);
         }
@@ -328,7 +380,7 @@ export function useListener() {
       setError(micError(caught));
       setStatus("error");
     }
-  }, [beginLoad, cancel, stopMic]);
+  }, [beginLoad, cancel, stopMic, pump, killWorker]);
 
   const retry = useCallback(() => {
     cancel();
@@ -355,21 +407,17 @@ export function useListener() {
     } else void start();
   }, [start, cancel]);
 
-  const setModel = useCallback(
-    (id: string) => {
-      if (!MODELS.some((item) => item.id === id)) return;
-      cancel();
-      modelRef.current = id;
-      setModelState(id);
-      write(MODEL_KEY, id);
-      setDownloaded(read(READY_KEY) === id);
-      setStatus("setup");
-    },
-    [cancel],
-  );
   const setMode = useCallback(
     (value: ListenMode) => {
+      if (value === modeRef.current) {
+        setStatus("setup");
+        return;
+      }
       cancel();
+      const id = modelForLanguage(value).id;
+      modelRef.current = id;
+      setModelState(id);
+      setDownloaded(read(readyKey(id)) === "1");
       modeRef.current = value;
       setModeState(value);
       write(MODE_KEY, value);
@@ -400,13 +448,22 @@ export function useListener() {
       const now = Date.now();
       setElapsed(Math.floor((now - stageSince.current) / 1000));
       const quiet = now - lastMessage.current;
-      if (now - stageSince.current > 90000 || (busy && quiet > 30000)) {
+      const downloading = !busy && stageRef.current === "download";
+      const downloadQuiet = now - lastDownloadAdvance.current;
+      const deadline = downloading
+        ? downloadQuiet > 90_000 || now - downloadStarted.current > 600_000
+        : now - stageSince.current > 90_000 || (busy && quiet > 30_000);
+      if (deadline) {
         killWorker();
         stopMic();
-        setError("Przekroczono limit czasu. Spróbuj ponownie krótszą wypowiedź.");
+        setError(
+          downloading
+            ? "Pobieranie trwa zbyt długo lub połączenie zostało przerwane. Sprawdź internet i spróbuj ponownie."
+            : "Przekroczono limit czasu. Spróbuj ponownie krótszą wypowiedź.",
+        );
         setStatus("error");
-      } else if (stageRef.current === "download") {
-        setStalled(quiet > STALL_MS);
+      } else if (downloading) {
+        setStalled(downloadQuiet > STALL_MS);
       } else if (quiet > INIT_TIMEOUT_MS) {
         killWorker();
         stopMic();
@@ -436,7 +493,8 @@ export function useListener() {
   }, [status]);
 
   useEffect(() => {
-    const release = () => {
+    const release = (event?: Event) => {
+      if (event instanceof CustomEvent && event.detail === "asr") return;
       cancel();
       setStatus((previous) => (previous === "off" ? "off" : "paused"));
       setPaused(true);
@@ -458,6 +516,7 @@ export function useListener() {
       if (recordingTimer.current) clearTimeout(recordingTimer.current);
       mic.current?.stop();
       worker.current?.terminate();
+      if (idleTimer.current) clearTimeout(idleTimer.current);
     },
     [],
   );
@@ -465,9 +524,11 @@ export function useListener() {
   const removeDownloaded = useCallback(async () => {
     cancel();
     setStatus("setup");
+    const id = modelRef.current;
     try {
-      await removeModel(modelRef.current);
-      write(READY_KEY, "");
+      await removeModel(id);
+      write(readyKey(id), "");
+      if (modelRef.current !== id) return;
       setDownloaded(false);
       setError(null);
     } catch {
@@ -495,7 +556,11 @@ export function useListener() {
     retry,
     open,
     togglePause,
-    setModel,
+    preload: () => {
+      cancel();
+      window.dispatchEvent(new CustomEvent("powiedz-release-models", { detail: "asr" }));
+      beginLoad(modelRef.current, true);
+    },
     setMode,
     removeDownloaded,
     clear: () => setHistory([]),

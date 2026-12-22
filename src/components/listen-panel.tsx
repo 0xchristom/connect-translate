@@ -151,22 +151,10 @@ export function ListenPanel({
         </button>
       </div>
 
-      {/* Selektor modelu — widoczny zawsze, żeby można było zmienić bez restartu */}
-      <div className="flex items-center gap-2 border-b border-line bg-bg/50 px-3 py-1.5">
-        <span className="text-xs text-muted">Model:</span>
-        <select
-          value={listener.model}
-          onChange={(e) => listener.setModel(e.target.value)}
-          className="h-7 flex-1 rounded-md border border-line bg-surface px-2 text-xs"
-          aria-label="Wybierz model mowy"
-        >
-          {MODELS.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.label} ({item.size})
-            </option>
-          ))}
-        </select>
-      </div>
+      <p className="px-3 py-2 text-xs text-muted">
+        Model: {MODELS.find((item) => item.id === listener.model)?.label} ·{" "}
+        {MODELS.find((item) => item.id === listener.model)?.size}
+      </p>
 
       {status === "loading" ? (
         <div className="px-3 py-3">
@@ -210,19 +198,6 @@ export function ListenPanel({
       ) : null}
 
       {listener.error ? <p className="px-3 pt-2 text-xs text-red-700">{listener.error}</p> : null}
-
-      {listener.mode === "pl" && MODELS.find((item) => item.id === listener.model)?.thaiOnly ? (
-        <p className="flex items-center gap-2 px-3 pt-2 text-xs text-muted">
-          Model tajski słabo rozumie polski.
-          <button
-            type="button"
-            className="font-medium text-accent underline"
-            onClick={() => listener.setModel(MODELS.find((item) => !item.thaiOnly)!.id)}
-          >
-            Przełącz na Uniwersalny
-          </button>
-        </p>
-      ) : null}
 
       {latest ? (
         <HeardCard
@@ -529,49 +504,17 @@ function Setup({ listener }: { listener: Listener }) {
           {listener.error}
         </p>
       ) : null}
-      <fieldset className="mt-4">
-        <legend className="text-xs font-medium text-muted">Model mowy</legend>
-        <div className="mt-1.5 grid gap-2">
-          {MODELS.map((item) => {
-            const active = listener.model === item.id;
-            return (
-              <label
-                key={item.id}
-                className={
-                  "flex cursor-pointer items-start gap-3 rounded-md border px-3 py-2.5 " +
-                  (active ? "border-accent bg-accent/5" : "border-line")
-                }
-              >
-                <input
-                  type="radio"
-                  name="asr-model"
-                  className="mt-1 accent-[var(--color-accent)]"
-                  checked={active}
-                  onChange={() => listener.setModel(item.id)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 text-sm font-medium">
-                    {item.label}
-                    <span className="text-xs font-normal text-muted">{item.size}</span>
-                    {active && listener.downloaded ? (
-                      <span className="rounded-sm bg-accent/10 px-1.5 text-xs font-normal text-accent">
-                        pobrany
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="block text-xs text-muted">{item.hint}</span>
-                  {item.thaiOnly ? (
-                    <span className="mt-1 block text-xs text-amber-700">
-                      Duży model — na słabszych telefonach może nie działać (brak pamięci). Wtedy
-                      wybierz Uniwersalny.
-                    </span>
-                  ) : null}
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+      <p className="mt-4 text-sm">
+        {MODELS.find((item) => item.id === listener.model)?.label} ·{" "}
+        {MODELS.find((item) => item.id === listener.model)?.size}
+      </p>
+      {listener.downloaded ? (
+        <p className="mt-3 text-sm text-muted">Model zapisany lokalnie — gotowy bez internetu.</p>
+      ) : (
+        <button type="button" className="mt-3 text-sm underline" onClick={listener.preload}>
+          Zgadzam się: pobierz model przed podróżą
+        </button>
+      )}
 
       {listener.downloaded ? (
         <button

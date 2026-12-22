@@ -1,22 +1,32 @@
 # Connect Translate
 
-**Connect Translate** is a mobile Polish–Thai phrasebook and translator. The Polish interface, **Powiedz to**, pairs Thai text with pronunciation guides for Polish speakers. Speech recognition and translation can run directly on the device.
+**Connect Translate** is a Polish–Thai language assistant for mobile browsers. The current MVP combines a travel phrasebook with on-device speech recognition (STT), translation using a local LLM and text-to-speech (TTS).
 
 [Open the app](https://connect-translate.0xchristom.workers.dev/) · [Choose a translation model](#on-device-translation) · [Run locally](#development)
 
-## Features
+## Use cases
 
-- **Find a phrase.** Search 165 entries across 10 categories, from ordering food and taking a taxi to asking for help. Star frequent phrases for quick access.
-- **Practice pronunciation.** Tap individual words for meanings and tone hints. Switch speaker forms to change Thai polite endings. Playback uses a library of 452 audio clips, with browser speech synthesis as a fallback.
-- **Hand over the phone.** Show Thai text full screen. Selected questions let the other person tap a reply or enter a price.
-- **Translate in both directions.** The app detects the writing system and suggests a translation direction. Switch languages manually if needed, then tap **Przetłumacz** to translate.
-- **Listen to a reply.** Whisper transcribes microphone audio on the device. The app can highlight numbers and suggest relevant phrases from the transcript.
+- **Everyday requests.** Browse 165 entries across 10 situations. Polish pronunciation guides and 452 Thai recordings work without loading a model.
+- **In-person exchanges.** Show a question in full-screen Thai and let the other person select a reply or enter a price.
+- **Free-form conversation.** Dictate or type in either language, review the transcript, translate it and play the result aloud.
 
 <p align="center">
   <img src="docs/screenshots/phrasebook.png" width="320" alt="Selected Thai shopping phrase asking the price, with prominent Polish pronunciation and playback controls">
   &nbsp;&nbsp;
   <img src="docs/screenshots/translator.png" width="320" alt="Translation panel offering NLLB and TranslateGemma as local model downloads">
 </p>
+
+## Architecture
+
+| Layer | Implementation |
+| --- | --- |
+| Web app | TypeScript, React and TanStack Start. Nitro deploys the app to Cloudflare Workers. |
+| Speech input | Whisper Thai Small for Thai and Whisper Base for Polish. A dedicated Web Worker runs Q8 inference through Transformers.js and ONNX Runtime Web. |
+| Translation | TranslateGemma 4B, a local translation LLM, runs on WebGPU. NLLB-200 provides a CPU option through WebAssembly. |
+| Speech output | Recorded Thai phrases and device-installed TTS voices for generated translations. |
+| Offline storage | A service worker caches the app and recordings. Model weights use the browser’s Origin Private File System (OPFS). |
+
+The app loads one speech or translation model at a time. A speech worker stays available for up to 30 seconds between utterances. Switching languages, starting local translation or hiding the app releases it to limit peak memory use.
 
 ## On-device translation
 
@@ -31,30 +41,34 @@ NLLB is a dedicated sequence-to-sequence translation model. It translates direct
 
 **Download size is not a RAM requirement.** Allow additional storage for runtime files, tokenizers and browser caches. Peak memory depends on the device, browser and input. There is no validated minimum RAM or phone chipset for this project.
 
-### Speech recognition
+## Speech recognition
 
-Whisper Base is the default speech recognition model. Whisper Tiny offers a smaller download. Both run locally on a single WebAssembly thread. Each recording lasts up to eight seconds. The app releases the speech worker after transcription and lets the speaker correct the text before translation.
+[Thai Small](https://huggingface.co/phagehunter/whisper-th-small-onnx) handles Thai speech (~290 MB). [Whisper Base](https://huggingface.co/onnx-community/whisper-base) handles Polish (~80 MB). Both run locally in Q8. Recordings stop after eight seconds and the transcript is editable before translation.
 
-Text-to-speech playback uses voices installed on the device. If a local voice is unavailable, the app displays a message and leaves network speech synthesis disabled.
+The worker uses two WASM threads when the browser exposes at least eight logical processors, cross-origin isolation and shared memory. Otherwise it uses one.
 
-#### Why Whisper Base is the default
+### Thai benchmark
 
-On the same ten Thai recordings in desktop Chrome, **Whisper Base produced 67% fewer character errors than Tiny**. Base matched five reference transcripts exactly, compared with two for Tiny. The lower error rate motivated the choice of Base as the default. Tiny transcribed clips in roughly half the time.
+Thai Small matched **9 of 10 recordings**. Median inference time fell from 9.26 s in the earlier single-thread run to **4.82 s** in the current build, with the same single character error.
 
-| Model | Download | Exact matches | Character error rate ↓ | Median transcription time |
+| Model | WASM threads | Exact matches | Character error rate | Median inference |
 | --- | ---: | ---: | ---: | ---: |
-| **Whisper Base** | ~80 MB | **5/10 (50%)** | **13.33%** (16/120) | 3.45 s |
-| Whisper Tiny | ~44 MB | 2/10 (20%) | 40.83% (49/120) | 1.62 s |
+| **Thai Small · current** | 2 | **9/10** | **0.83%** | **4.82 s** |
+| Thai Small · baseline | 1 | 9/10 | 0.83% | 9.26 s |
+| Whisper Base · baseline | 1 | 5/10 | 13.33% | 3.45 s |
+| Whisper Tiny · retired | 1 | 2/10 | 40.83% | 1.62 s |
 
-**Method.** The benchmark decodes the bundled recordings at 16 kHz and sends the audio directly to a dedicated single-threaded WebAssembly worker for each model. The recognition language is fixed to Thai. Timings exclude model loading.
+**Environment.** Windows 10, Intel Core i7-8700K, 32 GiB RAM. The current run used headless Chrome 159.0.8154.113, Transformers.js 4.3.1 and ONNX Runtime Web 1.31.0-dev.20260914-8d85527a0. Inference ran on the CPU. The RTX 4070 Ti was idle for speech recognition.
 
-**Scoring.** The benchmark normalizes reference and recognized text to Unicode NFC and removes whitespace and the punctuation marks `.,!?`. Character error rate (CER) is the total number of insertions, deletions and substitutions divided by the 120 reference characters.
+**Method.** Each run used the same ten bundled Thai clips at 16 kHz. Scoring uses Unicode NFC and excludes whitespace and `.,!?`. CER counts edits across 120 reference characters. The table excludes download and initialization (7.28 s combined for the current model). A second pass on the loaded worker took 4.87 s per clip at the median.
 
-**Limitations.** Both models misrecognized the price question `เท่าไหร่ครับ`. The sample covers ten clean Thai recordings. It does not measure Polish recognition, microphone performance in noisy environments or inference speed on Snapdragon phones.
+**Scope.** These desktop results cover clean recordings. They do not measure microphone capture, noisy conversations or Snapdragon latency. Earlier runs used the same PC but did not record the Chrome version or cache state.
 
-[Inspect the reference phrases, transcripts and timings](docs/whisper-thai-results.json) · [Review the test procedure](scripts/speech-smoke.py)
+**Polish check.** Whisper Base transcribed “Dzień dobry, poproszę wodę.” exactly in 1.96 s. This single [synthetic sample](docs/polish-smoke.wav) from Microsoft Paulina verifies the Polish pipeline only.
 
-To repeat the comparison, start the [development server](#development) on port 8080. With Google Chrome and the Python Playwright package installed, run `python scripts/speech-smoke.py --download` from the repository root in a second terminal. The test downloads both models into a temporary browser profile and prints the results as JSON.
+[Current results and model revisions](docs/speech-production-results.json) · [Thai Small baseline](docs/whisper-thai-small-historical-results.json) · [Base and Tiny baselines](docs/whisper-thai-results.json)
+
+To reproduce the test with Chrome and Python Playwright, start `npm run dev -- --port 8134` and run `python scripts/speech-smoke.py --download` in a second terminal. The [benchmark](scripts/speech-smoke.py) downloads both models in a temporary browser profile and prints JSON.
 
 ### Privacy and limits
 
