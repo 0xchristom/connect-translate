@@ -13,3 +13,8 @@ dist/
 .cache/
 .node_modules.lock
 .tanstack/
+
+/public/runtime/
+
+# Python QA helpers
+__pycache__/

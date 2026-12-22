@@ -1,0 +1,11 @@
+import { chromium } from "playwright";
+const b = await chromium.launch({ channel: "chrome", headless: true });
+const p = await b.newPage({ viewport: { width: 390, height: 844 } });
+await p.goto("http://localhost:8080");
+await p.locator('.travel-app[data-ready="true"]').waitFor();
+await p.getByRole("button", { name: "Zakupy", exact: true }).click();
+await p.locator(".travel-phrase").first().click();
+await p.screenshot({ path: "docs/screenshots/phrasebook.png" });
+await p.getByRole("navigation").getByRole("button", { name: "Tłumacz", exact: true }).click();
+await p.screenshot({ path: "docs/screenshots/translator.png" });
+await b.close();

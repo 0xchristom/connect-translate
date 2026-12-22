@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Languages, Loader2, Maximize2, Volume2, X } from "lucide-react";
 import type { Speaker } from "@/data/phrases";
-import { playThai } from "@/lib/play-thai";
+import { playThai, speakLocal, onPlayError } from "@/lib/play-thai";
 import { hasThai } from "@/lib/speech/intent";
 import { reading } from "@/lib/speech/reading";
 import type { Lang } from "@/lib/translate/protocol";
@@ -9,6 +9,16 @@ import { GEMMA_MODEL, OFFLINE_MODEL, type Engine } from "@/lib/translate/protoco
 import { politeThai } from "@/lib/translate/polite";
 import { useLiveTranslation, type Live } from "@/lib/translate/use-live-translation";
 import type { Translator } from "@/lib/translate/use-translator";
+
+function PlaybackError() {
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => onPlayError(setMessage), []);
+  return message ? (
+    <p role="status" className="mt-2 text-sm text-red-700">
+      {message}
+    </p>
+  ) : null;
+}
 
 /** Tajski wynik: duże litery dla rozmówcy, wymowa dla nas, odsłuch i pełny ekran. */
 export function ThaiOut({ thai, size = "text-2xl" }: { thai: string; size?: string }) {
@@ -43,6 +53,7 @@ export function ThaiOut({ thai, size = "text-2xl" }: { thai: string; size?: stri
           Pokaż osobie
         </button>
       </div>
+      <PlaybackError />
       {full ? (
         <div
           role="dialog"
@@ -83,18 +94,40 @@ export function HeardTranslation({
   text: string;
   speaker: Speaker;
 }) {
-  const from: Lang = hasThai(text) ? "th" : "pl";
+  const [direction] = useState<Lang | null>(null);
+  const from: Lang = direction ?? (hasThai(text) ? "th" : "pl");
   const to: Lang = from === "th" ? "pl" : "th";
-  const live = useLiveTranslation(translator, text, from, to);
+  const [submitted, setSubmitted] = useState("");
+  useEffect(() => {
+    setSubmitted("");
+  }, [translator.mode, translator.engine]);
+  const live = useLiveTranslation(translator, submitted, from, to);
   return (
     <div className="mt-2 rounded-md bg-bg px-3 py-2">
       <p className="flex justify-between gap-2 text-xs text-muted">
-        <span>Tłumaczenie</span>
+        <button
+          type="button"
+          onClick={() => {
+            setSubmitted("");
+            setTimeout(() => setSubmitted(text), 0);
+          }}
+        >
+          Przetłumacz
+        </button>
         <Via live={live} />
       </p>
       {live.result ? (
         to === "pl" ? (
-          <p className="text-lg leading-snug font-semibold">{live.result.text}</p>
+          <div>
+            <p className="text-lg leading-snug font-semibold">{live.result.text}</p>
+            <button
+              className="min-h-12"
+              type="button"
+              onClick={() => speakLocal(live.result!.text, "pl")}
+            >
+              Posłuchaj po polsku
+            </button>
+          </div>
         ) : (
           <ThaiOut
             thai={politeThai(live.result.text, speaker, text.trim().endsWith("?"))}
@@ -172,30 +205,15 @@ function OfflineSetup({ translator }: { translator: Translator }) {
         </div>
       </div>
     );
-  } else if (downloaded) {
+  } else if (downloaded || offline === "ready") {
     body = (
       <>
-        <label className="mt-2 flex items-start gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="mt-1"
-            checked={translator.offlineOnly}
-            onChange={(event) => translator.setOfflineOnly(event.target.checked)}
-          />
-          <span>
-            Tłumacz tylko na telefonie
-            <span className="block text-xs text-muted">
-              Nic nie wychodzi do Google. Wolniej{gemma ? "" : " i trochę słabiej"}. Bez tego
-              offline włącza się sam, gdy nie ma internetu.
-            </span>
-          </span>
-        </label>
         {translator.offlineError ? (
           <p className="mt-1 text-xs text-red-700">{translator.offlineError}</p>
         ) : null}
         <button
           type="button"
-          onClick={() => void translator.removeOffline()}
+          onClick={() => void translator.removeOffline().catch(() => {})}
           className="mt-1 text-xs text-muted underline"
         >
           Usuń ten model z telefonu
@@ -208,7 +226,7 @@ function OfflineSetup({ translator }: { translator: Translator }) {
       <div className="mt-2 text-xs text-muted">
         <p>
           {gemma
-            ? `TranslateGemma (Google) tłumaczy wyraźnie lepiej, ale to ${GEMMA_MODEL.size} i liczy na karcie graficznej telefonu (WebGPU). Eksperyment: pierwsze uruchomienie trwa długo, telefon się grzeje.`
+            ? "TranslateGemma • 3,1 GB. Wymaga WebGPU. Pierwsze uruchomienie może potrwać kilka minut."
             : `NLLB (Meta) tłumaczy na procesorze telefonu: ok. ${OFFLINE_MODEL.size}, pobiera się raz.`}{" "}
           Najlepiej na Wi-Fi.
         </p>
@@ -235,6 +253,15 @@ function OfflineSetup({ translator }: { translator: Translator }) {
     <>
       <EngineChoice translator={translator} />
       {body}
+      {translator.partialDownload && offline !== "loading" && !downloaded && offline !== "ready" ? (
+        <button
+          type="button"
+          className="mt-2 min-h-12 text-sm underline"
+          onClick={() => void translator.removeOffline().catch(() => {})}
+        >
+          Usuń niepełne pliki modelu
+        </button>
+      ) : null}
     </>
   );
 }
@@ -250,11 +277,17 @@ export function TranslatePanel({
   onClose: () => void;
 }) {
   const [text, setText] = useState("");
-  const from: Lang = hasThai(text) ? "th" : "pl";
+  const [direction, setDirection] = useState<Lang | null>(null);
+  const from: Lang = direction ?? (hasThai(text) ? "th" : "pl");
   const to: Lang = from === "th" ? "pl" : "th";
-  const live = useLiveTranslation(translator, text, from, to, 500);
+  const [submitted, setSubmitted] = useState("");
+  useEffect(() => {
+    setSubmitted("");
+  }, [translator.mode, translator.engine]);
+  const live = useLiveTranslation(translator, submitted, from, to);
   return (
     <section aria-label="Tłumacz" className="border-t border-line bg-surface px-3 py-3">
+      <PlaybackError />
       <div className="flex items-center gap-2">
         <Languages className="size-4 text-muted" aria-hidden="true" />
         <p className="text-sm font-medium">
@@ -275,8 +308,9 @@ export function TranslatePanel({
       <div className="relative mt-2">
         <textarea
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => (setText(event.target.value), setSubmitted(""))}
           rows={2}
+          maxLength={500}
           placeholder="Wpisz po polsku — albo daj Tajowi napisać po tajsku"
           aria-label="Tekst do przetłumaczenia"
           className="w-full resize-none rounded-md border border-line bg-bg px-3 py-2 pr-9 text-base outline-none focus:border-accent"
@@ -285,10 +319,49 @@ export function TranslatePanel({
           <button
             type="button"
             aria-label="Wyczyść"
-            onClick={() => setText("")}
+            onClick={() => {
+              setText("");
+              setSubmitted("");
+            }}
             className="absolute top-2 right-2 text-muted"
           >
             <X className="size-4" />
+          </button>
+        ) : null}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          className="min-h-12 rounded-lg border border-line px-4 py-3"
+          onClick={() => {
+            translator.cancel();
+            setSubmitted("");
+            setDirection(from === "pl" ? "th" : "pl");
+          }}
+        >
+          Zamień języki
+        </button>
+        <button
+          type="button"
+          disabled={!text.trim() || live.busy}
+          onClick={() => {
+            setSubmitted("");
+            setTimeout(() => setSubmitted(text), 0);
+          }}
+          className="min-h-12 rounded-lg bg-accent px-4 py-3 font-semibold text-accent-fg"
+        >
+          Przetłumacz
+        </button>
+        {live.busy || translator.offline === "loading" || translator.offline === "ready" ? (
+          <button
+            type="button"
+            className="min-h-12 rounded-lg border border-line px-4 py-3"
+            onClick={() => {
+              translator.cancel();
+              setSubmitted("");
+            }}
+          >
+            Anuluj / zwolnij pamięć
           </button>
         ) : null}
       </div>
@@ -301,18 +374,47 @@ export function TranslatePanel({
             to === "th" ? (
               <ThaiOut thai={politeThai(live.result.text, speaker, text.trim().endsWith("?"))} />
             ) : (
-              <p className="text-xl leading-snug font-semibold">{live.result.text}</p>
+              <div>
+                <p className="text-xl leading-snug font-semibold">{live.result.text}</p>
+                <button type="button" onClick={() => speakLocal(live.result!.text, "pl")}>
+                  Posłuchaj po polsku
+                </button>
+              </div>
             )
           ) : null}
         </div>
+      ) : null}
+      {live.result ? (
+        <button
+          type="button"
+          onClick={() =>
+            window.dispatchEvent(
+              new CustomEvent("powiedz-favorite", {
+                detail: { source: submitted, text: live.result!.text, from, to },
+              }),
+            )
+          }
+        >
+          Zapisz w ulubionych
+        </button>
       ) : null}
       <div className="mt-3 border-t border-line pt-2">
         <p className="text-xs font-medium text-ink">
           Model bez internetu
           <span className="font-normal text-muted">
-            {translator.downloaded ? " · pobrany" : " · z internetem tłumaczy Google"}
+            {translator.downloaded ? " · pobrany" : " · pobierz model do trybu lokalnego"}
           </span>
         </p>
+        <select
+          className="mt-2 min-h-12 w-full rounded-lg border border-line bg-bg px-3 text-ink"
+          aria-label="Tryb tłumaczenia"
+          value={translator.mode}
+          onChange={(e) => translator.setMode(e.target.value as "local" | "online" | "auto")}
+        >
+          <option value="local">Lokalnie — tekst zostaje na telefonie</option>
+          <option value="online">Online — wysyłanie do Google</option>
+          <option value="auto">Auto — lokalnie, pytaj przed Google</option>
+        </select>
         <OfflineSetup translator={translator} />
       </div>
     </section>

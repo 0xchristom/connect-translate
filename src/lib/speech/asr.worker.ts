@@ -6,7 +6,7 @@
  */
 import ortMjs from "onnxruntime-web/ort-wasm-simd-threaded.mjs?url";
 import ortWasm from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { opfsCache } from "../translate/opfs-cache";
+import { opfsCache, persistenceError, resetPersistenceError } from "../translate/opfs-cache";
 import { MODELS, type AsrRequest, type AsrResponse } from "./asr-protocol";
 
 type Transcriber = (
@@ -27,6 +27,7 @@ async function load(model: string) {
   if (loading && loadedModel === model) return loading;
   loadedModel = model;
   loading = (async () => {
+    resetPersistenceError();
     const { pipeline, env } = await import("@huggingface/transformers");
     env.allowLocalModels = false;
     // Wyłączamy Cache Storage — Chrome odmawia dużych plików. OPFS jest stabilniejszy.
@@ -67,13 +68,10 @@ async function load(model: string) {
         }
       };
 
-      // Model Tajski ma tylko fp16 i q8 w ONNX. Mixed dtype (fp32/q4) nie istnieje.
-      // Używamy fp16 — stabilniejsze niż q8 na modelach _timestamped w transformers.js v4.
-      const isThai = model.includes("distill-whisper-th");
-      const hasWebGPU = typeof navigator !== "undefined" && "gpu" in navigator;
-      const device = isThai && hasWebGPU ? "webgpu" : "wasm";
-      const dtype = isThai ? "fp16" : "q8";
-
+      // Oba modele używają kwantyzacji q8 i jednego wątku WASM.
+      const device = "wasm";
+      const dtype = "q8";
+      if (env.backends.onnx.wasm) env.backends.onnx.wasm.numThreads = 1;
       const asr = await pipeline("automatic-speech-recognition", model, {
         revision: MODELS.find((item) => item.id === model)?.revision ?? "main",
         device,
@@ -102,7 +100,7 @@ async function load(model: string) {
       });
       if (!initPosted) post({ type: "stage", stage: "init" });
       transcriber = asr as unknown as Transcriber;
-      // Rozgrzewka: pierwsze wywołanie inicjuje WASM/WebGPU i alokuje pamięć.
+      // Rozgrzewka: pierwsze wywołanie inicjuje WASM i alokuje pamięć.
       // Jeden token wystarczy — na ciszy Whisper bez limitu zapętla się.
       await transcriber(new Float32Array(16000), {
         language: "thai",
@@ -127,9 +125,13 @@ async function load(model: string) {
 self.onmessage = async (event: MessageEvent<AsrRequest>) => {
   const message = event.data;
   try {
+    if (!MODELS.some((model) => model.id === message.model))
+      throw new Error("Nieznany model mowy.");
+    if (message.type === "transcribe" && (message.audio.length > 128000 || !message.audio.length))
+      throw new Error("Limit nagrania: 8 sekund.");
     if (message.type === "load") {
       await load(message.model);
-      post({ type: "ready" });
+      post({ type: "ready", persistenceError: persistenceError ?? undefined });
       return;
     }
     const asr = await load(message.model);
@@ -138,7 +140,7 @@ self.onmessage = async (event: MessageEvent<AsrRequest>) => {
       language: message.language,
       task: "transcribe",
       // Krótkie wypowiedzi: chunkowanie niepotrzebne, a mniej tokenów = szybciej.
-      max_new_tokens: 96,
+      max_new_tokens: 48,
     });
     const text = (
       Array.isArray(output) ? output.map((item) => item.text).join(" ") : output.text

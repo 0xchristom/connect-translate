@@ -96,3 +96,366 @@
     opacity: 0.5;
   }
 }
+.travel-app {
+  --paper: #fbfcf9;
+  --ink: #153637;
+  --edge: #dce5e2;
+  --soft: #e1f1eb;
+  max-width: 680px;
+  margin: auto;
+  background: var(--paper);
+  color: var(--ink);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+.travel-dark {
+  --paper: #142a29;
+  --ink: #ecf5f0;
+  --edge: #36514e;
+  --soft: #23463f;
+  color-scheme: dark;
+}
+.travel-app button {
+  min-height: 48px;
+  cursor: pointer;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.travel-header,
+.travel-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.travel-header {
+  padding: 17px 18px;
+  border-bottom: 1px solid var(--edge);
+}
+.travel-header strong {
+  font-size: 23px;
+}
+.travel-header span {
+  font-size: 12px;
+}
+.travel-content {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 18px 24px;
+}
+.travel-content h1 {
+  font-size: 22px;
+  font-weight: 650;
+}
+.travel-content h2 {
+  font-size: 18px;
+  font-weight: 650;
+  margin: 20px 0 12px;
+}
+.travel-search {
+  display: flex;
+  gap: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 0 12px;
+  align-items: center;
+  min-height: 50px;
+}
+.travel-search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+}
+.travel-hero {
+  margin-top: 16px;
+  border-radius: 22px;
+  background: #104743;
+  color: #fff;
+  padding: 16px 18px;
+}
+.travel-hero h1 {
+  font-size: 18px;
+}
+.travel-hero .travel-row button {
+  font-size: 29px;
+  color: #ffcf80;
+}
+.travel-thai {
+  font-size: 36px;
+  line-height: 1.55;
+  margin: 9px 0;
+  overflow-wrap: anywhere;
+}
+.travel-hero small {
+  color: #c3dfd8;
+  font-size: 12px;
+}
+.travel-say {
+  font-size: 25px;
+  line-height: 1.45;
+  font-weight: 700;
+  color: #c5f6df;
+  margin: 3px 0 18px;
+}
+.travel-actions {
+  display: flex;
+  gap: 8px;
+}
+.travel-actions button {
+  flex: 1;
+  border: 1px solid #87b2ad;
+  font-weight: 650;
+}
+.travel-play {
+  background: #ffcf80 !important;
+  color: #382600 !important;
+  font-weight: 700;
+}
+.travel-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.travel-grid button,
+.travel-box,
+.travel-setting {
+  border: 1px solid var(--edge);
+  background: var(--paper);
+}
+.travel-grid button {
+  display: flex;
+  justify-content: space-between;
+  text-align: left;
+  font-size: 15px;
+}
+.travel-phrase {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0 !important;
+}
+.travel-phrase small {
+  display: block;
+  opacity: 0.7;
+  font-size: 14px;
+  margin-top: 3px;
+}
+.travel-phrase.selected {
+  background: var(--soft);
+}
+.travel-nav {
+  display: flex;
+  border-top: 1px solid var(--edge);
+  padding: 5px 5px max(5px, env(safe-area-inset-bottom));
+  background: var(--paper);
+}
+.travel-nav button {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 12px;
+  gap: 2px;
+}
+.travel-nav button span {
+  font-size: 22px;
+}
+.travel-nav button[aria-current] {
+  background: var(--soft);
+  font-weight: 750;
+}
+.travel-box {
+  padding: 16px;
+  border-radius: 15px;
+  margin-top: 16px;
+}
+.travel-box h2 {
+  margin-top: 0;
+}
+.travel-box p,
+.travel-hint {
+  font-size: 14px;
+  margin: 6px 0 14px;
+  opacity: 0.8;
+}
+.travel-setting {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 16px;
+}
+.travel-actions .active {
+  background: var(--soft);
+  outline: 2px solid #359585;
+}
+.travel-notice {
+  padding: 12px;
+  background: #fff2dc;
+  color: #694419;
+  border-radius: 12px;
+}
+.travel-full {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--paper);
+  color: var(--ink);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.travel-close {
+  align-self: flex-start;
+}
+.travel-full-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: 18px;
+  max-width: 800px;
+  width: 100%;
+  margin: auto;
+  padding: 24px 0;
+}
+.travel-full-body > p {
+  font-size: clamp(36px, 7vw, 72px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.travel-full-body label {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.travel-full-body input {
+  font-size: 38px;
+  text-align: center;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  width: 100%;
+}
+.travel-full-body button {
+  background: var(--soft);
+}
+.travel-full-body strong {
+  font-size: 30px;
+  display: block;
+}
+.travel-full-body small {
+  display: block;
+}
+.travel-app :focus-visible {
+  outline: 3px solid #d59b35;
+  outline-offset: 3px;
+}
+.travel-header strong,
+.travel-actions button,
+.travel-listen,
+.travel-full > .travel-play,
+.travel-box button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.travel-grid button {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.travel-grid button > svg:first-child {
+  color: #08746b;
+  flex-shrink: 0;
+}
+.travel-grid button > svg:last-child {
+  margin-left: auto;
+  width: 15px;
+}
+.travel-grid .travel-help {
+  color: #a03928;
+  background: #fff2e9;
+}
+.travel-grid .travel-help > svg:first-child {
+  color: inherit;
+}
+.travel-words {
+  border-top: 1px solid #42746d;
+  margin-top: 16px;
+  padding-top: 12px;
+}
+.travel-words summary {
+  cursor: pointer;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  color: #c5e8dc;
+}
+.travel-words button {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  text-align: left;
+  border-top: 1px solid #42746d;
+}
+.travel-words button small {
+  grid-column: span 2;
+  color: #c3dfd8;
+}
+.travel-listen {
+  background: var(--soft);
+  width: 100%;
+  margin: 16px 0;
+}
+.travel-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 12px 0;
+}
+.travel-keypad button {
+  font-size: 26px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.travel-number > p {
+  font-size: 25px;
+  margin: 8px 0;
+}
+.travel-dark .travel-box,
+.travel-dark .travel-setting {
+  background: var(--paper);
+}
+.travel-dark .travel-grid .travel-help {
+  background: #452c26;
+  color: #ffd2c5;
+}
+.travel-dark [class*="bg-surface"],
+.travel-dark [class*="bg-bg"] {
+  background: var(--paper);
+  color: var(--ink);
+}
+.travel-dark [class*="text-ink"] {
+  color: var(--ink);
+}
+.travel-dark [class*="text-muted"] {
+  color: #b4ccc5;
+}
+.travel-mics {
+  margin: 12px 0 16px;
+}
+.travel-mics button {
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  font-size: 14px;
+  padding: 8px;
+  line-height: 1.3;
+}

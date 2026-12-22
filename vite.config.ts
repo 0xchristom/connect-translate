@@ -1,3 +1,5 @@
+// @ts-expect-error JS plugin
+import { travelPwaPlugin } from "./scripts/travel-pwa-plugin.mjs";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
@@ -153,7 +155,8 @@ function dropUnusedOrtWasm(): Plugin {
     apply: "build",
     generateBundle(_options, bundle) {
       for (const name of Object.keys(bundle)) {
-        if (/ort-wasm-simd-threaded\.(asyncify|jsep|jspi)-[\w-]+\.wasm$/.test(name)) delete bundle[name];
+        if (/ort-wasm-simd-threaded\.(asyncify|jsep|jspi)-[\w-]+\.wasm$/.test(name))
+          delete bundle[name];
       }
     },
   };
@@ -196,6 +199,7 @@ export default defineConfig(({ command, isPreview }) => ({
     plugins: () => [dropUnusedOrtWasm()],
   },
   plugins: [
+    travelPwaPlugin(),
     pgliteBootstrapPlugin(),
     documentIsolationPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.

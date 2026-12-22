@@ -1,3 +1,4 @@
+import { tokenBudget } from "./safety";
 /// <reference lib="webworker" />
 /**
  * Tłumacz offline w całości na urządzeniu (transformers.js + ONNX Runtime Web): NLLB-200
@@ -16,7 +17,7 @@ import {
   type TranslateRequest,
   type TranslateResponse,
 } from "./protocol";
-import { opfsCache } from "./opfs-cache";
+import { opfsCache, persistenceError, resetPersistenceError } from "./opfs-cache";
 
 type Translate = (text: string, from: Lang, to: Lang) => Promise<string>;
 type Pipe = (input: unknown, options: Record<string, unknown>) => Promise<unknown>;
@@ -36,23 +37,42 @@ function sentences(text: string, from: Lang) {
   return pieces.map((piece) => piece.trim()).filter(Boolean);
 }
 
-function load(engine: Engine) {
+function load(engine: Engine, allowDownload: boolean) {
   loading ??= (async (): Promise<Translate> => {
     const { pipeline, env } = await import("@huggingface/transformers");
     env.allowLocalModels = false;
     env.useCustomCache = true;
+    env.useBrowserCache = false;
+    resetPersistenceError();
     env.customCache = opfsCache;
     // Jak w asr.worker.ts: Hugging Face odrzuca zapytania z Refererem *.workers.dev.
-    env.fetch = (input, init) => fetch(input, { ...init, referrerPolicy: "no-referrer" });
+    env.fetch = (input, init) => {
+      if (!allowDownload)
+        throw new Error(
+          "Pliki modelu usunięto z pamięci. Pobierz model ponownie przyciskiem Pobierz.",
+        );
+      return fetch(input, { ...init, referrerPolicy: "no-referrer" });
+    };
     // WebGPU działa tylko w wersji „asyncify” runtime'u, a ta ma 27 MB — ponad limit 25 MiB
-    // na plik w Cloudflare (vite.config.ts ją wycina). Dla Gemmy bierzemy ją z CDN.
+    // na plik w Cloudflare (vite.config.ts ją wycina). Dla Gemmy rozpakowujemy lokalny plik gzip.
     const ort = env.backends.onnx;
-    const cdn = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.versions?.web}/dist/ort-wasm-simd-threaded.asyncify`;
     if (ort.wasm) {
-      ort.wasm.wasmPaths =
-        engine === "gemma"
-          ? { mjs: cdn + ".mjs", wasm: cdn + ".wasm" }
-          : { mjs: ortMjs, wasm: ortWasm };
+      ort.wasm.numThreads = 1;
+      if (engine === "gemma") {
+        const response = await fetch(
+          new URL("runtime/ort-webgpu.wasm.gz", self.location.origin + import.meta.env.BASE_URL),
+        );
+        if (!response.ok || !response.body)
+          throw new Error("Nie można wczytać lokalnego runtime GPU.");
+        const bytes = await new Response(
+          response.body.pipeThrough(new DecompressionStream("gzip")),
+        ).blob();
+        ort.wasm.wasmPaths = {
+          mjs: new URL("runtime/ort-webgpu.mjs", self.location.origin + import.meta.env.BASE_URL)
+            .href,
+          wasm: URL.createObjectURL(new Blob([bytes], { type: "application/wasm" })),
+        };
+      } else ort.wasm.wasmPaths = { mjs: ortMjs, wasm: ortWasm };
     }
     let lastPost = 0;
     const progress_callback = (info: { status: string; loaded?: number; total?: number }) => {
@@ -87,7 +107,10 @@ function load(engine: Engine) {
             ],
           },
         ];
-        const output = (await generate(messages, { max_new_tokens: 256, do_sample: false })) as {
+        const output = (await generate(messages, {
+          max_new_tokens: tokenBudget(text),
+          do_sample: false,
+        })) as {
           generated_text: { content: string }[];
         }[];
         return output[0]?.generated_text.at(-1)?.content.trim() ?? "";
@@ -106,7 +129,7 @@ function load(engine: Engine) {
         const [output] = (await translator(piece, {
           src_lang: NLLB_LANG[from],
           tgt_lang: NLLB_LANG[to],
-          max_new_tokens: 160,
+          max_new_tokens: tokenBudget(piece),
         })) as { translation_text: string }[];
         if (output?.translation_text) parts.push(output.translation_text.trim());
       }
@@ -123,8 +146,8 @@ self.onmessage = async (event: MessageEvent<TranslateRequest>) => {
   const message = event.data;
   try {
     if (message.type === "load") {
-      await load(message.engine);
-      post({ type: "ready" });
+      await load(message.engine, message.allowDownload);
+      post({ type: "ready", persistenceError: persistenceError ?? undefined });
       return;
     }
     if (!loading) throw new Error("Tłumacz offline nie jest uruchomiony.");

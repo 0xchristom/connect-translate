@@ -18,6 +18,7 @@ export type MicEvents = {
 
 export type MicHandle = {
   stop: () => void;
+  finish: () => void;
   /** Wycisza detektor, np. gdy aplikacja sama odtwarza tajskie nagranie. */
   setMuted: (muted: boolean) => void;
 };
@@ -68,106 +69,133 @@ export async function startMic(events: MicEvents): Promise<MicHandle> {
       channelCount: 1,
     },
   });
-  const context = new AudioContext();
-  if (context.state === "suspended") await context.resume();
-  const source = context.createMediaStreamSource(stream);
-  const rate = context.sampleRate;
-  const frameSize = Math.round((rate * FRAME_MS) / 1000);
+  let context: AudioContext;
+  try {
+    context = new AudioContext();
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+  try {
+    if (context.state === "suspended") await context.resume();
+    const source = context.createMediaStreamSource(stream);
+    const rate = context.sampleRate;
+    const frameSize = Math.round((rate * FRAME_MS) / 1000);
 
-  let muted = false;
-  let pending = new Float32Array(0);
-  const preRoll: Float32Array[] = [];
-  const speech: Float32Array[] = [];
-  let speaking = false;
-  let voicedMs = 0;
-  let silentMs = 0;
-  let noise = 0.004;
-  let startRun = 0;
+    let stopped = false;
+    let muted = false;
+    let pending = new Float32Array(0);
+    const preRoll: Float32Array[] = [];
+    const speech: Float32Array[] = [];
+    let speaking = false;
+    let voicedMs = 0;
+    let silentMs = 0;
+    let noise = 0.004;
+    let startRun = 0;
 
-  function frame(samples: Float32Array) {
-    let energy = 0;
-    for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
-    const rms = Math.sqrt(energy / samples.length);
-    // Próg idzie za szumem tła: w hałaśliwej knajpie rośnie, w pokoju spada.
-    const threshold = Math.max(0.012, noise * 3);
-    const loud = !muted && rms > threshold;
-    events.onLevel(Math.min(1, rms / (threshold * 2.5)), speaking);
+    function frame(samples: Float32Array) {
+      let energy = 0;
+      for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i];
+      const rms = Math.sqrt(energy / samples.length);
+      // Próg idzie za szumem tła: w hałaśliwej knajpie rośnie, w pokoju spada.
+      const threshold = Math.max(0.012, noise * 3);
+      const loud = !muted && rms > threshold;
+      events.onLevel(Math.min(1, rms / (threshold * 2.5)), speaking);
 
-    if (!speaking) {
-      if (!loud) noise = noise * 0.95 + rms * 0.05;
-      preRoll.push(samples);
-      while (preRoll.length * FRAME_MS > PRE_ROLL_MS) preRoll.shift();
-      startRun = loud ? startRun + 1 : 0;
-      if (startRun >= 3) {
-        speaking = true;
-        speech.push(...preRoll);
-        preRoll.length = 0;
-        voicedMs = startRun * FRAME_MS;
-        silentMs = 0;
+      if (!speaking) {
+        if (!loud) noise = noise * 0.95 + rms * 0.05;
+        preRoll.push(samples);
+        while (preRoll.length * FRAME_MS > PRE_ROLL_MS) preRoll.shift();
+        startRun = loud ? startRun + 1 : 0;
+        if (startRun >= 3) {
+          speaking = true;
+          speech.push(...preRoll);
+          preRoll.length = 0;
+          voicedMs = startRun * FRAME_MS;
+          silentMs = 0;
+        }
+        return;
       }
-      return;
+
+      speech.push(samples);
+      if (loud) {
+        voicedMs += FRAME_MS;
+        silentMs = 0;
+      } else {
+        silentMs += FRAME_MS;
+      }
+      const total = speech.length * FRAME_MS;
+      if (silentMs >= HANG_MS || total >= MAX_UTTERANCE_MS || muted) {
+        const audio = concat(speech);
+        speech.length = 0;
+        speaking = false;
+        startRun = 0;
+        if (voicedMs >= MIN_SPEECH_MS && !muted)
+          events.onUtterance(resample(audio, rate).slice(0, TARGET_RATE * 8));
+      }
     }
 
-    speech.push(samples);
-    if (loud) {
-      voicedMs += FRAME_MS;
-      silentMs = 0;
+    function push(chunk: Float32Array) {
+      if (stopped) return;
+      const merged = new Float32Array(pending.length + chunk.length);
+      merged.set(pending);
+      merged.set(chunk, pending.length);
+      let offset = 0;
+      while (merged.length - offset >= frameSize) {
+        frame(merged.slice(offset, offset + frameSize));
+        offset += frameSize;
+      }
+      pending = merged.slice(offset);
+    }
+
+    let node: AudioNode;
+    if (context.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+      try {
+        await context.audioWorklet.addModule(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      const tap = new AudioWorkletNode(context, "powiedz-tap");
+      tap.port.onmessage = (event: MessageEvent<Float32Array>) => push(event.data);
+      node = tap;
     } else {
-      silentMs += FRAME_MS;
+      // Starsze przeglądarki bez AudioWorklet.
+      const processor = context.createScriptProcessor(2048, 1, 1);
+      processor.onaudioprocess = (event) => push(event.inputBuffer.getChannelData(0).slice(0));
+      node = processor;
     }
-    const total = speech.length * FRAME_MS;
-    if (silentMs >= HANG_MS || total >= MAX_UTTERANCE_MS || muted) {
-      const audio = concat(speech);
-      speech.length = 0;
-      speaking = false;
-      startRun = 0;
-      if (voicedMs >= MIN_SPEECH_MS && !muted) events.onUtterance(resample(audio, rate));
-    }
-  }
+    // Węzeł musi być podpięty do wyjścia, żeby przeglądarka go taktowała; wzmocnienie 0 = cisza.
+    const sink = context.createGain();
+    sink.gain.value = 0;
+    source.connect(node);
+    node.connect(sink);
+    sink.connect(context.destination);
 
-  function push(chunk: Float32Array) {
-    const merged = new Float32Array(pending.length + chunk.length);
-    merged.set(pending);
-    merged.set(chunk, pending.length);
-    let offset = 0;
-    while (merged.length - offset >= frameSize) {
-      frame(merged.slice(offset, offset + frameSize));
-      offset += frameSize;
-    }
-    pending = merged.slice(offset);
+    return {
+      finish() {
+        if (!stopped && speech.length && voicedMs >= MIN_SPEECH_MS) {
+          const audio = resample(concat(speech), rate).slice(0, TARGET_RATE * 8);
+          speech.length = 0;
+          events.onUtterance(audio);
+        }
+      },
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        source.disconnect();
+        node.disconnect();
+        sink.disconnect();
+        for (const track of stream.getTracks()) track.stop();
+        void context.close();
+      },
+      setMuted(value) {
+        muted = value;
+      },
+    };
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    void context.close();
+    throw error;
   }
-
-  let node: AudioNode;
-  if (context.audioWorklet) {
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-    await context.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-    const tap = new AudioWorkletNode(context, "powiedz-tap");
-    tap.port.onmessage = (event: MessageEvent<Float32Array>) => push(event.data);
-    node = tap;
-  } else {
-    // Starsze przeglądarki bez AudioWorklet.
-    const processor = context.createScriptProcessor(2048, 1, 1);
-    processor.onaudioprocess = (event) => push(event.inputBuffer.getChannelData(0).slice(0));
-    node = processor;
-  }
-  // Węzeł musi być podpięty do wyjścia, żeby przeglądarka go taktowała; wzmocnienie 0 = cisza.
-  const sink = context.createGain();
-  sink.gain.value = 0;
-  source.connect(node);
-  node.connect(sink);
-  sink.connect(context.destination);
-
-  return {
-    stop() {
-      source.disconnect();
-      node.disconnect();
-      sink.disconnect();
-      for (const track of stream.getTracks()) track.stop();
-      void context.close();
-    },
-    setMuted(value) {
-      muted = value;
-    },
-  };
 }

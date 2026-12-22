@@ -4,12 +4,12 @@ export type Lang = "th" | "pl";
 export type Engine = "nllb" | "gemma";
 
 export type TranslateRequest =
-  | { type: "load"; engine: Engine }
+  | { type: "load"; engine: Engine; allowDownload: boolean }
   | { type: "translate"; id: number; text: string; from: Lang; to: Lang };
 
 export type TranslateResponse =
   | { type: "progress"; loaded: number; total: number }
-  | { type: "ready" }
+  | { type: "ready"; persistenceError?: string }
   | { type: "result"; id: number; text: string }
   | { type: "error"; id?: number; message: string };
 

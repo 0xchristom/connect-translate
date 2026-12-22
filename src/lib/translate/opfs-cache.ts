@@ -1,3 +1,7 @@
+export let persistenceError: string | null = null;
+export function resetPersistenceError() {
+  persistenceError = null;
+}
 /// <reference lib="webworker" />
 /**
  * Pamięć modeli w prywatnym systemie plików przeglądarki (OPFS). Cache Storage w Chrome
@@ -50,30 +54,39 @@ export const opfsCache = {
   },
 
   async put(key: string, response: Response, progress?: Progress) {
-    const dir = await directory();
-    const name = fileName(key);
-    // Usuwamy stary znacznik, żeby przerwane pobieranie nie udawało gotowego.
-    await dir.removeEntry(name + DONE).catch(() => {});
-    const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
-    const total = Number(response.headers.get("content-length")) || 0;
-    let loaded = 0;
-    const counter = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        loaded += chunk.byteLength;
-        progress?.({ progress: total ? (loaded / total) * 100 : 0, loaded, total });
-        controller.enqueue(chunk);
-      },
-    });
     try {
-      if (response.body) await response.body.pipeThrough(counter).pipeTo(writable);
-      else await writable.close();
-      // Znacznik dopiero po pełnym zapisie.
-      await dir.getFileHandle(name + DONE, { create: true });
-    } catch (err) {
-      // Nieudany zapis — czyścimy, żeby nie został półplik.
-      await writable.close().catch(() => {});
-      await dir.removeEntry(name).catch(() => {});
-      throw err;
+      return await putFile(key, response, progress);
+    } catch (error) {
+      persistenceError =
+        "Nie udało się zapisać modelu: brak miejsca lub dostępu do OPFS. Model działa tylko w tej sesji. Usuń pliki modelu i pobierz ponownie.";
+      throw error;
     }
   },
 };
+async function putFile(key: string, response: Response, progress?: Progress) {
+  const dir = await directory();
+  const name = fileName(key);
+  // Usuwamy stary znacznik, żeby przerwane pobieranie nie udawało gotowego.
+  await dir.removeEntry(name + DONE).catch(() => {});
+  const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+  const total = Number(response.headers.get("content-length")) || 0;
+  let loaded = 0;
+  const counter = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      loaded += chunk.byteLength;
+      progress?.({ progress: total ? (loaded / total) * 100 : 0, loaded, total });
+      controller.enqueue(chunk);
+    },
+  });
+  try {
+    if (response.body) await response.body.pipeThrough(counter).pipeTo(writable);
+    else await writable.close();
+    // Znacznik dopiero po pełnym zapisie.
+    await dir.getFileHandle(name + DONE, { create: true });
+  } catch (err) {
+    // Nieudany zapis — czyścimy, żeby nie został półplik.
+    await writable.close().catch(() => {});
+    await dir.removeEntry(name).catch(() => {});
+    throw err;
+  }
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { categories } from "@/data/phrases";
 import { cues, hallucinations } from "@/data/cues";
+import { removeModel } from "../translate/opfs-cache";
 import { onPlaying } from "@/lib/play-thai";
 import type { AsrRequest, AsrResponse, AsrStage } from "./asr-protocol";
 import { MODELS } from "./asr-protocol";
@@ -27,7 +28,7 @@ const LANGUAGE: Record<ListenMode, string> = { th: "thai", pl: "polish" };
 // Bez żadnej wiadomości z workera przez tyle czasu: pobieranie stoi albo telefon ubił workera
 // (np. zabrakło pamięci) — wtedy nie przychodzi żaden błąd, więc trzeba to wykryć samemu.
 const STALL_MS = 20_000;
-const INIT_TIMEOUT_MS = 180_000;
+const INIT_TIMEOUT_MS = 45_000;
 
 export type LoadProgress = {
   loaded: number;
@@ -124,7 +125,7 @@ export function useListener() {
 
   const pump = useCallback(() => {
     const audio = queued.current;
-    if (!audio || inFlight.current) return;
+    if (!audio || inFlight.current || !modelReady.current) return;
     queued.current = null;
     inFlight.current = true;
     setBusy(true);
@@ -141,6 +142,7 @@ export function useListener() {
     if (worker.current) return worker.current;
     const created = new Worker(new URL("./asr.worker.ts", import.meta.url), { type: "module" });
     created.onmessage = (event: MessageEvent<AsrResponse>) => {
+      if (worker.current !== created) return;
       const message = event.data;
       lastMessage.current = Date.now();
       setStalled(false);
@@ -162,25 +164,35 @@ export function useListener() {
       } else if (message.type === "ready") {
         loadingFor.current = null;
         modelReady.current = true;
-        write(READY_KEY, modelRef.current);
-        setDownloaded(true);
+        write(READY_KEY, message.persistenceError ? "" : modelRef.current);
+        setDownloaded(!message.persistenceError);
+        if (message.persistenceError) setError(message.persistenceError);
         setProgress(null);
         if (mic.current) setStatus("listening");
+        pump();
       } else if (message.type === "result") {
         inFlight.current = false;
         setBusy(false);
         const text = message.text;
+        if (!text.trim())
+          setError(
+            "Nie rozpoznano mowy. Spróbuj ponownie: krótkie zdanie, bliżej mikrofonu, w cichszym miejscu.",
+          );
         if (text) {
           const lang = hasThai(text) ? "th" : modeRef.current;
           const suggestion = matcher.match(text, lang);
           // `null` = cisza albo halucynacja modelu; nie zaśmiecamy historii.
-          if (suggestion) {
+          if (suggestion || text.trim()) {
             setHistory((prev) =>
               [{ id: message.id, text, ms: message.ms, suggestion }, ...prev].slice(0, 8),
             );
           }
         }
-        pump();
+        worker.current?.terminate();
+        worker.current = null;
+        modelReady.current = false;
+        setStatus("paused");
+        setPaused(true);
       } else if (message.type === "error") {
         inFlight.current = false;
         setBusy(false);
@@ -193,10 +205,19 @@ export function useListener() {
           loadingFor.current = null;
           setStatus("error");
         }
-        pump();
+        worker.current?.terminate();
+        worker.current = null;
+        modelReady.current = false;
+        setStatus("paused");
+        setPaused(true);
       }
     };
     const fail = () => {
+      created.terminate();
+      worker.current = null;
+      modelReady.current = false;
+      inFlight.current = false;
+      setBusy(false);
       loadingFor.current = null;
       setError(workerFailMessage(modelRef.current));
       setStatus("error");
@@ -245,96 +266,117 @@ export function useListener() {
     setSpeaking(false);
   }, []);
 
-  /** Wywoływać z kliknięcia — iOS pozwala włączyć mikrofon i dźwięk tylko po geście. */
+  const generation = useRef(0);
+  const starting = useRef(false);
+  const recordingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cancel = useCallback(() => {
+    generation.current++;
+    starting.current = false;
+    if (recordingTimer.current) clearTimeout(recordingTimer.current);
+    recordingTimer.current = null;
+    stopMic();
+    killWorker();
+    queued.current = null;
+  }, [stopMic, killWorker]);
+
+  // Each gesture records one utterance. Loading happens only after microphone consent.
   const start = useCallback(async () => {
+    if (starting.current || inFlight.current || loadingFor.current || mic.current) return;
+    cancel();
+    window.dispatchEvent(new Event("powiedz-release-models"));
+    const token = ++generation.current;
+    starting.current = true;
     setError(null);
     setPaused(false);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Ta przeglądarka nie daje dostępu do mikrofonu.");
-      setStatus("error");
-      return;
-    }
-    stopMic();
-    if (modelReady.current || loadingFor.current === modelRef.current) setStatus("loading");
-    else beginLoad(modelRef.current);
+    setStatus("listening");
     try {
-      mic.current = await startMic({
-        onLevel: (value, isSpeaking) => {
-          setLevel(value);
-          setSpeaking(isSpeaking);
+      const handle = await startMic({
+        onLevel: (value, active) => {
+          if (token === generation.current) {
+            setLevel(value);
+            setSpeaking(active);
+          }
         },
         onUtterance: (audio) => {
-          // Gdy model nie nadąża, liczy się tylko najnowsza wypowiedź.
+          if (token !== generation.current || queued.current || inFlight.current) return;
+          stopMic();
+          if (recordingTimer.current) clearTimeout(recordingTimer.current);
           queued.current = audio;
-          pump();
+          setStatus("loading");
+          beginLoad(modelRef.current);
         },
       });
+      if (token !== generation.current) {
+        handle.stop();
+        return;
+      }
+      mic.current = handle;
+      starting.current = false;
+      recordingTimer.current = setTimeout(() => {
+        if (token !== generation.current || !mic.current) return;
+        handle.finish();
+        stopMic();
+        if (!queued.current && !inFlight.current) {
+          setStatus("paused");
+          setPaused(true);
+        }
+      }, 8000);
     } catch (caught) {
+      if (token !== generation.current) return;
+      cancel();
       setError(micError(caught));
       setStatus("error");
-      return;
     }
-    try {
-      const lock = (
-        navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<WakeLock> } }
-      ).wakeLock;
-      wake.current = (await lock?.request("screen")) ?? null;
-    } catch {
-      /* bez blokady wygaszania też działa */
-    }
-    setStatus(modelReady.current ? "listening" : "loading");
-  }, [beginLoad, pump, stopMic]);
+  }, [beginLoad, cancel, stopMic]);
 
-  /** Zawieszone pobieranie samo nie ruszy — nowy worker zaczyna od plików, których brakuje. */
   const retry = useCallback(() => {
-    killWorker();
-    beginLoad(modelRef.current);
-  }, [beginLoad, killWorker]);
-
+    cancel();
+    setStatus("setup");
+    setError(null);
+  }, [cancel]);
   const stop = useCallback(() => {
-    stopMic();
-    queued.current = null;
+    cancel();
     setPaused(false);
     setStatus("off");
-  }, [stopMic]);
+  }, [cancel]);
 
   const open = useCallback(() => {
+    if (starting.current || mic.current || loadingFor.current || inFlight.current) return;
     setError(null);
     setStatus("setup");
   }, []);
 
-  /** Pauza: wycisza detektor mowy, ale nie wyłącza mikrofonu ani modelu. */
   const togglePause = useCallback(() => {
-    if (!mic.current) return;
-    const next = !paused;
-    setPaused(next);
-    mic.current.setMuted(next);
-    setStatus(next ? "paused" : "listening");
-    if (next) {
-      setLevel(0);
-      setSpeaking(false);
-    }
-  }, [paused]);
+    if (mic.current || starting.current) {
+      cancel();
+      setPaused(true);
+      setStatus("paused");
+    } else void start();
+  }, [start, cancel]);
 
   const setModel = useCallback(
     (id: string) => {
+      if (!MODELS.some((item) => item.id === id)) return;
+      cancel();
+      modelRef.current = id;
       setModelState(id);
       write(MODEL_KEY, id);
       setDownloaded(read(READY_KEY) === id);
-      modelReady.current = false;
-      // Nowy worker: zwalnia pamięć po poprzednim modelu i nie miesza postępu dwóch pobierań.
-      if (mic.current) {
-        killWorker();
-        beginLoad(id);
-      }
+      setStatus("setup");
     },
-    [beginLoad, killWorker],
+    [cancel],
   );
-
-  const setMode = useCallback((value: ListenMode) => {
-    setModeState(value);
-    write(MODE_KEY, value);
-  }, []);
+  const setMode = useCallback(
+    (value: ListenMode) => {
+      cancel();
+      modeRef.current = value;
+      setModeState(value);
+      write(MODE_KEY, value);
+      setStatus("setup");
+    },
+    [cancel],
+  );
 
   // Nie słuchamy samych siebie: gdy gra tajskie nagranie, detektor śpi (i chwilę po nim).
   useEffect(() => {
@@ -353,12 +395,17 @@ export function useListener() {
   // Licznik sekund i strażnik ładowania: telefon potrafi po cichu ubić workera, gdy
   // brakuje pamięci, a zerwane pobieranie też nie zawsze kończy się błędem.
   useEffect(() => {
-    if (status !== "loading") return;
+    if (status !== "loading" && !busy) return;
     const timer = window.setInterval(() => {
       const now = Date.now();
       setElapsed(Math.floor((now - stageSince.current) / 1000));
       const quiet = now - lastMessage.current;
-      if (stageRef.current === "download") {
+      if (now - stageSince.current > 90000 || (busy && quiet > 30000)) {
+        killWorker();
+        stopMic();
+        setError("Przekroczono limit czasu. Spróbuj ponownie krótszą wypowiedź.");
+        setStatus("error");
+      } else if (stageRef.current === "download") {
         setStalled(quiet > STALL_MS);
       } else if (quiet > INIT_TIMEOUT_MS) {
         killWorker();
@@ -368,7 +415,7 @@ export function useListener() {
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [killWorker, status, stopMic]);
+  }, [killWorker, status, stopMic, busy]);
 
   // Blokada wygaszania znika po schowaniu karty — odnawiamy ją po powrocie.
   useEffect(() => {
@@ -388,13 +435,45 @@ export function useListener() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [status]);
 
+  useEffect(() => {
+    const release = () => {
+      cancel();
+      setStatus((previous) => (previous === "off" ? "off" : "paused"));
+      setPaused(true);
+    };
+    const hidden = () => {
+      if (document.hidden) release();
+    };
+    window.addEventListener("powiedz-release-models", release);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("powiedz-release-models", release);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [cancel]);
+
   useEffect(
     () => () => {
+      generation.current++;
+      if (recordingTimer.current) clearTimeout(recordingTimer.current);
       mic.current?.stop();
       worker.current?.terminate();
     },
     [],
   );
+
+  const removeDownloaded = useCallback(async () => {
+    cancel();
+    setStatus("setup");
+    try {
+      await removeModel(modelRef.current);
+      write(READY_KEY, "");
+      setDownloaded(false);
+      setError(null);
+    } catch {
+      setError("Nie udało się usunąć modelu. Zamknij inne karty aplikacji i spróbuj ponownie.");
+    }
+  }, [cancel]);
 
   return {
     status,
@@ -418,6 +497,7 @@ export function useListener() {
     togglePause,
     setModel,
     setMode,
+    removeDownloaded,
     clear: () => setHistory([]),
   };
 }

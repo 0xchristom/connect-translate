@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Loader2, Mic, Pause, Play, Volume2, X } from "lucide-react";
 import { categories, polish, renderPhrase, type Speaker } from "@/data/phrases";
 import { sayLine } from "@/data/words";
@@ -71,8 +72,18 @@ export function ListenPanel({
   onOpenCategory: (id: string) => void;
 }) {
   const { status } = listener;
+  const panelAnchor = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (status !== "off")
+      panelAnchor.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [status]);
   if (status === "off") return null;
-  if (status === "setup" || status === "error") return <Setup listener={listener} />;
+  if (status === "setup" || status === "error")
+    return (
+      <section ref={panelAnchor}>
+        <Setup listener={listener} />
+      </section>
+    );
 
   const [latest, ...older] = listener.history;
   const percent =
@@ -93,6 +104,7 @@ export function ListenPanel({
 
   return (
     <section
+      ref={panelAnchor}
       aria-label="Podpowiedzi z rozmowy"
       className="listen-in max-h-[46dvh] shrink-0 overflow-y-auto border-t border-line bg-surface md:max-h-[40dvh]"
     >
@@ -193,7 +205,7 @@ export function ListenPanel({
 
       {status === "paused" ? (
         <p className="px-3 py-4 text-sm text-muted">
-          Słuchanie wstrzymane. Kliknij ▶, żeby wznowić.
+          Mikrofon wyłączony. Kliknij ▶, aby nagrać kolejną wypowiedź.
         </p>
       ) : null}
 
@@ -214,6 +226,7 @@ export function ListenPanel({
 
       {latest ? (
         <HeardCard
+          key={latest.id}
           heard={latest}
           translator={translator}
           speaker={speaker}
@@ -297,6 +310,7 @@ function HeardCard({
   onOpenPhrase: (id: string) => void;
   onOpenCategory: (id: string) => void;
 }) {
+  const [transcript, setTranscript] = useState(heard.text);
   const suggestion = heard.suggestion;
   const section = categoryName(suggestion?.categoryId ?? null);
   const read = reading(heard.text);
@@ -318,7 +332,22 @@ function HeardCard({
           <span className="font-medium">{read}</span>
         </p>
       ) : null}
-      <HeardTranslation translator={translator} text={heard.text} speaker={speaker} />
+      <label className="mt-3 block text-xs text-muted">
+        Sprawdź i popraw rozpoznany tekst przed tłumaczeniem
+        <textarea
+          aria-label="Popraw rozpoznany tekst"
+          value={transcript}
+          onChange={(event) => setTranscript(event.target.value)}
+          maxLength={500}
+          className="mt-1 min-h-20 w-full rounded-md border border-line bg-surface p-2 text-base text-ink"
+        />
+      </label>
+      <HeardTranslation
+        key={transcript}
+        translator={translator}
+        text={transcript}
+        speaker={speaker}
+      />
       {suggestion?.meaning ? (
         <p className="mt-2 text-sm">
           <span className="text-muted">W rozmówkach: </span>
@@ -456,8 +485,8 @@ function Setup({ listener }: { listener: Listener }) {
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold">Podpowiedzi z rozmowy</h2>
           <p className="mt-1 text-sm text-muted">
-            Telefon słucha, co mówi rozmówca, i od razu podsuwa sekcję oraz gotowe odpowiedzi.
-            Możesz też powiedzieć po polsku, co chcesz przekazać.
+            Nagranie trwa najwyżej 8 sekund. Mikrofon wyłącza się po jednej wypowiedzi. Możesz też
+            powiedzieć po polsku, co chcesz przekazać.
           </p>
         </div>
         <button
@@ -481,6 +510,25 @@ function Setup({ listener }: { listener: Listener }) {
         </li>
       </ul>
 
+      <div className="mt-4 flex gap-2" role="radiogroup" aria-label="Język nagrania">
+        {MODES.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="radio"
+            aria-checked={listener.mode === item.id}
+            onClick={() => listener.setMode(item.id)}
+            className="rounded-md border border-line px-3 py-2 text-sm"
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+      {listener.error ? (
+        <p role="alert" className="mt-2 text-sm text-red-700">
+          {listener.error}
+        </p>
+      ) : null}
       <fieldset className="mt-4">
         <legend className="text-xs font-medium text-muted">Model mowy</legend>
         <div className="mt-1.5 grid gap-2">
@@ -514,7 +562,8 @@ function Setup({ listener }: { listener: Listener }) {
                   <span className="block text-xs text-muted">{item.hint}</span>
                   {item.thaiOnly ? (
                     <span className="mt-1 block text-xs text-amber-700">
-                      Duży model — na słabszych telefonach może nie działać (brak pamięci). Wtedy wybierz Uniwersalny.
+                      Duży model — na słabszych telefonach może nie działać (brak pamięci). Wtedy
+                      wybierz Uniwersalny.
                     </span>
                   ) : null}
                 </span>
@@ -524,13 +573,22 @@ function Setup({ listener }: { listener: Listener }) {
         </div>
       </fieldset>
 
+      {listener.downloaded ? (
+        <button
+          type="button"
+          onClick={() => void listener.removeDownloaded()}
+          className="mt-3 text-sm underline"
+        >
+          Usuń wybrany model mowy z telefonu
+        </button>
+      ) : null}
       <button
         type="button"
         onClick={listener.start}
         className="mt-4 flex h-12 w-full items-center justify-center gap-2 rounded-md bg-accent text-sm font-medium text-accent-fg"
       >
         <Mic className="size-4" />
-        Słuchaj ({currentModelLabel(listener.model)})
+        Zgadzam się: nagraj (8 s) i wczytaj {currentModelLabel(listener.model)}
       </button>
     </section>
   );

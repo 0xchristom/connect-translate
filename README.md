@@ -9,48 +9,39 @@
 - **Find a phrase.** Search 165 entries across 10 categories, from ordering food and taking a taxi to asking for help. Star frequent phrases for quick access.
 - **Practice pronunciation.** Tap individual words for meanings and tone hints. Switch speaker forms to change Thai polite endings. Playback uses a library of 452 audio clips, with browser speech synthesis as a fallback.
 - **Hand over the phone.** Show Thai text full screen. Selected questions let the other person tap a reply or enter a price.
-- **Translate in both directions.** Type Polish or Thai. The script determines the direction. Choose online translation or download a local model.
+- **Translate in both directions.** Type Polish or Thai. The script suggests the direction; you can swap it manually. Translation starts only when you press the translate button. Choose online translation or download a local model.
 - **Listen to a reply.** Whisper transcribes microphone audio on the device. The app can highlight numbers and suggest relevant phrases from the transcript.
 
 <p align="center">
-  <img src="docs/screenshots/phrasebook.png" width="320" alt="Thai thank-you phrase with Polish pronunciation, word breakdown and playback controls">
+  <img src="docs/screenshots/phrasebook.png" width="320" alt="Selected Thai shopping phrase asking the price, with prominent Polish pronunciation and playback controls">
   &nbsp;&nbsp;
   <img src="docs/screenshots/translator.png" width="320" alt="Translation panel offering NLLB and TranslateGemma as local model downloads">
 </p>
 
 ## On-device translation
 
-Tap **Tłumacz** in the top bar. Under **Model bez internetu**, pick an engine and download it over Wi-Fi. Start with **NLLB** for a CPU-only phone. Choose **TranslateGemma** to try a larger translation LLM on a WebGPU-capable device.
+Tap **Tłumacz** in the bottom navigation. Under **Model bez internetu**, pick an engine and download it over Wi-Fi. Start with **NLLB** for a CPU-only phone. Choose **TranslateGemma** to try a larger translation LLM on a WebGPU-capable device.
 
 | Model | Parameters | ONNX precision | Execution | Approx. download |
 | --- | ---: | --- | --- | ---: |
 | [Meta NLLB-200 Distilled](https://huggingface.co/Xenova/nllb-200-distilled-600M) | 600M | Q8 | CPU via WebAssembly | 900 MB |
 | [Google TranslateGemma](https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX) | 4B | Q4 | GPU via WebGPU, experimental | 3.1 GB |
 
-NLLB is a dedicated sequence-to-sequence translation model. It translates directly between Polish and Thai, splitting longer input into sentences. TranslateGemma uses a text-generation pipeline with explicit language codes and a limit of 256 new tokens per request. The app checks for WebGPU before offering the Gemma download. A compatible browser alone cannot guarantee enough GPU memory.
+NLLB is a dedicated sequence-to-sequence translation model. It translates directly between Polish and Thai, splitting longer input into sentences. TranslateGemma uses a text-generation pipeline with explicit language codes and a bounded output budget of 24–128 tokens per request. The app checks for WebGPU before offering the Gemma download. A compatible browser alone cannot guarantee enough GPU memory.
 
 **Download size is not a RAM requirement.** Allow additional storage for runtime files, tokenizers and browser caches. Peak memory depends on the device, browser and input. There is no validated minimum RAM or phone chipset for this project.
 
 ### Speech recognition
 
-The microphone panel has a separate model selector. A Whisper model turns audio into text. The translation engine then handles that text. For Polish speech, choose **Uniwersalny** or **Lekki**.
+Speech recognition uses Whisper Base by default, with Tiny available as a smaller option. Base weights are about 80 MB and Tiny about 44 MB. Both run locally through single-thread WASM. Recognition quality, especially Thai, varies; verify important text before using it. Recording stops after a short clip, and speech workers are released between jobs. Local browser voices provide TTS where available; missing local voices are reported rather than silently using a network voice.
 
-| In-app label | Speech model | Execution | Approx. weights |
-| --- | --- | --- | ---: |
-| Tajski (WebGPU) | [Thai Distill Whisper Small](https://huggingface.co/supersuphot/distill-whisper-th-small-timestamped/tree/main/onnx) | FP16, WebGPU when exposed, otherwise WASM | 333 MB |
-| Tajski (stabilny) | [Whisper Small](https://huggingface.co/onnx-community/whisper-small/tree/main/onnx) | Q8, WASM | 249 MB |
-| Uniwersalny | [Whisper Base](https://huggingface.co/onnx-community/whisper-base/tree/main/onnx) | Q8, WASM | 77 MB |
-| Lekki | [Whisper Tiny](https://huggingface.co/onnx-community/whisper-tiny/tree/main/onnx) | Q8, WASM | 41 MB |
+### Privacy and limits
 
-Estimates use the encoder and merged decoder files for the selected precision, in decimal MB. See the [speech model list](src/lib/speech/asr-protocol.ts) and [translation model list](src/lib/translate/protocol.ts) for repository IDs and revisions. Model terms are available on the linked model cards.
+**Local translation is the default on every app launch.** Without a downloaded model it fails closed: text is not sent to Google. Typing does not trigger translation. Choose Online explicitly to send submitted text to Google. Auto uses the downloaded local model; if none is available, a confirmation appears before that submitted text can go to Google. Audio recognition runs locally. Model files must still be downloaded over the network.
 
-### What leaves the phone?
+Model downloads come from pinned Hugging Face revisions and use OPFS caching when supported. Gemma uses a self-hosted compressed ONNX WebGPU runtime, decompressed in its worker. The app checks available storage and GPU adapter buffer limits before a new download, but these checks cannot prove that a model will fit or run reliably. Gemma is suggested only when an adapter with sufficient buffer limits and storage quota is available, no engine was chosen before, and NLLB has not been downloaded. Otherwise NLLB is selected. Gemma remains experimental. Cancel terminates the worker and releases its model. Loading and inference have timeouts, and output length is bounded to reduce resource use. Large models can still cause browser instability; no chipset, RAM minimum, or device performance has been validated.
 
-**Online translation is the default.** Typed text and speech transcripts submitted for translation go to Google Translate. Microphone audio is processed locally by the speech worker. If online translation fails, the app can fall back to the selected downloaded model.
-
-To keep new translations local, finish downloading the selected model and enable **Tłumacz tylko na telefonie**. Check for **Na telefonie (offline)** under the translation. Selecting a model alone does not turn off online translation.
-
-Model files come from Hugging Face and are cached in the browser’s Origin Private File System (OPFS). The WebGPU runtime for TranslateGemma is fetched from jsDelivr. Local inference does not guarantee a cold start without network access. Load the app and test the selected model before travelling. Clearing site data can remove downloads and preferences.
+The offline package in **Ustawienia** is opt-in and separate from translation and speech model downloads. It stores app resources; it does not download the selected models. Cold-start offline operation is not guaranteed: runtime and app resources may need network access. Test the selected model before travel. Clearing browser site data removes models, favorites and settings. A failed model cache write is reported as session-only availability and is never saved as a completed download. If model files are evicted, translating does not silently download them again; use the explicit download button. No Snapdragon benchmark or real-device freeze regression is claimed by this project.
 
 ## Development
 
