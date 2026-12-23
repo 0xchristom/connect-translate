@@ -1,4 +1,4 @@
-# Connect Translate
+# <img src="public/pwa/icon-180.png" width="44" alt=""> Connect Translate
 
 **Connect Translate** is a Polish–Thai language assistant for mobile browsers. The current MVP combines a travel phrasebook with on-device speech recognition (STT), translation using a local LLM and text-to-speech (TTS).
 
@@ -18,28 +18,41 @@
 
 ## Architecture
 
-| Layer | Implementation |
-| --- | --- |
-| Web app | TypeScript, React and TanStack Start. Nitro deploys the app to Cloudflare Workers. |
-| Speech input | Whisper Thai Small for Thai and Whisper Base for Polish. A dedicated Web Worker runs Q8 inference through Transformers.js and ONNX Runtime Web. |
-| Translation | TranslateGemma 4B, a local translation LLM, runs on WebGPU. NLLB-200 provides a CPU option through WebAssembly. |
-| Speech output | Recorded Thai phrases and device-installed TTS voices for generated translations. |
-| Offline storage | A service worker caches the app and recordings. Model weights use the browser’s Origin Private File System (OPFS). |
+```mermaid
+flowchart TD
+  CDN["Cloudflare Workers: app delivery"] --> App
+  HF["Hugging Face: explicit model download"] --> Store
+  subgraph Browser["Local browser"]
+    App["React / TanStack Start"] --> Phrase["Phrasebook"]
+    Phrase --> Audio["Bundled Thai recordings"]
+    Mic["Microphone"] --> STT["Whisper STT · WASM"]
+    STT --> Text["Editable transcript / typed text"]
+    Text --> Local["TranslateGemma · WebGPU
+or NLLB · WASM"]
+    Local --> Result["Translation display"]
+    Result --> TTS["Device TTS"]
+    Store["OPFS model storage"] -.-> STT
+    Store -.-> Local
+    Cache["Service worker: app + recordings"] -.-> App
+    Cache -.-> Audio
+  end
+  Text --> Consent["Online mode or explicit fallback consent"]
+  Consent --> Google["Google Translate"]
+  Google --> Result
+```
+
+The TypeScript client runs inference in dedicated Web Workers using Transformers.js and ONNX Runtime Web. A service worker caches the app and recordings. Model weights are stored separately in the browser’s Origin Private File System (OPFS).
 
 The app loads one speech or translation model at a time. A speech worker stays available for up to 30 seconds between utterances. Switching languages, starting local translation or hiding the app releases it to limit peak memory use.
 
 ## On-device translation
-
-Tap **Tłumacz** in the bottom navigation. Under **Model bez internetu**, pick an engine and download it over Wi-Fi. Start with **NLLB** for a CPU-only phone. Choose **TranslateGemma** to try a larger translation LLM on a WebGPU-capable device.
 
 | Model | Parameters | ONNX precision | Execution | Approx. download |
 | --- | ---: | --- | --- | ---: |
 | [Meta NLLB-200 Distilled](https://huggingface.co/Xenova/nllb-200-distilled-600M) | 600M | Q8 | CPU via WebAssembly | 900 MB |
 | [Google TranslateGemma](https://huggingface.co/onnx-community/translategemma-text-4b-it-ONNX) | 4B | Q4 | GPU via WebGPU, experimental | 3.1 GB |
 
-NLLB is a dedicated sequence-to-sequence translation model. It translates directly between Polish and Thai, splitting longer input into sentences. TranslateGemma uses a text-generation pipeline with explicit language codes and a bounded output budget of 24–128 tokens per request. The app checks for WebGPU before offering the Gemma download. A compatible browser alone cannot guarantee enough GPU memory.
-
-**Download size is not a RAM requirement.** Allow additional storage for runtime files, tokenizers and browser caches. Peak memory depends on the device, browser and input. There is no validated minimum RAM or phone chipset for this project.
+NLLB translates longer input sentence by sentence. TranslateGemma uses explicit language codes and a generation limit of 24–128 tokens per request. The app checks GPU buffer limits and available storage before recommending TranslateGemma.
 
 ## Speech recognition
 
@@ -70,7 +83,7 @@ Thai Small matched **9 of 10 recordings**. Median inference time fell from 9.26 
 
 To reproduce the test with Chrome and Python Playwright, start `npm run dev -- --port 8134` and run `python scripts/speech-smoke.py --download` in a second terminal. The [benchmark](scripts/speech-smoke.py) downloads both models in a temporary browser profile and prints JSON.
 
-### Privacy and limits
+## Privacy and offline use
 
 **Every session starts in local mode.** Typing alone never triggers translation. Speech recognition runs on the device in all three modes.
 
@@ -80,13 +93,7 @@ To reproduce the test with Chrome and Python Playwright, start `npm run dev -- -
 | Online | Sends the submitted text to Google Translate. |
 | Auto | Uses the local model when available. Otherwise, the app asks for confirmation before sending the text to Google. |
 
-### Model selection and storage
-
-The app remembers the selected engine. On first use, it suggests TranslateGemma only if the GPU buffer limit and available storage pass the compatibility checks and NLLB is absent. Otherwise, it selects NLLB. TranslateGemma remains experimental. The checks cannot guarantee stable performance on a specific phone.
-
-Model files come from pinned Hugging Face revisions. The browser stores them in its origin private file system (OPFS) where supported. TranslateGemma uses a self-hosted ONNX WebGPU runtime that the worker decompresses locally. Loading and inference have time limits. Cancelling a task terminates the worker and releases the model.
-
-### Preparing for offline use
+### Offline setup
 
 1. Open **Ustawienia** and download the travel pack for the interface, phrasebook and recordings.
 2. Open **Tłumacz** and download the translation and speech models separately.
@@ -96,14 +103,14 @@ If a model cannot be saved, the app marks it as available for the current sessio
 
 ## Development
 
-Use Node.js 22.18+ and npm. Microphone access requires HTTPS or localhost. When testing from a phone, use an HTTPS origin.
+Use Node.js 22.18+ and npm. Microphone access requires HTTPS or localhost.
 
 ~~~sh
 npm ci
 npm run dev
 ~~~
 
-Open [localhost:8080](http://localhost:8080). The default configuration in [config/app-env.json](config/app-env.json) keeps sign-in disabled. Environment variables take precedence. No model download is needed to browse the phrasebook.
+Open [localhost:8080](http://localhost:8080). Sign-in is disabled by default in [config/app-env.json](config/app-env.json).
 
 ~~~sh
 npm test
@@ -121,9 +128,3 @@ The [live application](https://connect-translate.0xchristom.workers.dev/) runs o
 | [src/lib/speech](src/lib/speech) | Microphone input, Whisper transcription, Thai readings and intent matching |
 | [public/audio](public/audio) | Thai pronunciation clips |
 | [scripts](scripts) | Build helpers, audio generation and automated checks |
-
-React and TanStack Start render the interface. Transformers.js and ONNX Runtime Web run model inference in dedicated Web Workers.
-
-### Social preview
-
-The share card is [public/og.jpg](public/og.jpg). Keep the 1200 × 630 image under 600 KB and update [site.json](src/lib/og/site.json) when the title or card changes.

@@ -24,13 +24,13 @@ export const Route = createRootRoute({
         name: "description",
         content: "Gotowe zdania po tajsku. Jedno tapnięcie i pokazujesz frazę.",
       },
-      { name: "theme-color", content: "#f3f0ea" },
+      { name: "theme-color", content: "#103b78" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "stylesheet", href: appCss },
-      { rel: "manifest", href: "/__grok/manifest.webmanifest" },
-      { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
+      { rel: "manifest", href: "/pwa/manifest.webmanifest" },
+      { rel: "apple-touch-icon", href: "/pwa/icon-180.png" },
     ],
   }),
   component: () => (

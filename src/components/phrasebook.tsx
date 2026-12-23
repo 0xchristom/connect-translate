@@ -1,3 +1,4 @@
+import appIconSvg from "../../public/favicon.svg?raw";
 import {
   Search,
   Zap,
@@ -162,7 +163,7 @@ export function Phrasebook() {
     <main data-ready={hydrated} className={"travel-app" + (dark ? " travel-dark" : "")}>
       <header className="travel-header">
         <strong>
-          <Languages size={30} /> Powiedz to
+          <img className="travel-brand-icon" src={`data:image/svg+xml,${encodeURIComponent(appIconSvg)}`} width={36} height={36} alt="" /> Powiedz to
         </strong>
         <span>polski ↔ tajski</span>
       </header>

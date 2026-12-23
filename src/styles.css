@@ -136,6 +136,11 @@
 .travel-header strong {
   font-size: 23px;
 }
+.travel-brand-icon {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 9px;
+}
 .travel-header span {
   font-size: 12px;
 }
